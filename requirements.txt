@@ -1,0 +1,17 @@
+# Runtime dependencies. PyJHora itself is installed separately with --no-deps
+# (see requirements-pyjhora.txt) because its declared dependencies include the
+# PyQt6 desktop GUI, which a server does not need.
+fastapi==0.168.1
+uvicorn[standard]==0.57.0
+pydantic==2.14.4
+tzdata==2026.6
+
+# PyJHora runtime imports
+pyswisseph==2.10.3.2
+numpy==2.1.1
+pytz==2026.6
+python-dateutil==4.0.0
+requests==2.34.2
+geopy==2.5.0
+geocoder==1.38.1
+timezonefinder==9.0.0

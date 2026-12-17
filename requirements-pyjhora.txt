@@ -1,0 +1,2 @@
+# Install with: pip install --no-deps -r requirements-pyjhora.txt
+PyJHora==5.0.6
