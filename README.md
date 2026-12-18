@@ -16,6 +16,12 @@ Send a date, time and place; get back JSON with the ascendant, planets, division
 
 ## API docs and spec
 
+**New to Vedic astrology?** The docs start with a plain-language guide: the concepts in five minutes,
+how to read a chart and a dasha timeline field by field, and how to use the output in an application.
+Start at [Astrology in five minutes](https://vedic-cloud.github.io/pyjhora-api/#section/astrology-in-five-minutes).
+The guide lives in `info.description` of the spec, so it ships with every copy of the spec.
+
+
 | | URL |
 |---|---|
 | Docs (latest release) | <https://vedic-cloud.github.io/pyjhora-api/> |

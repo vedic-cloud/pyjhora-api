@@ -2,13 +2,263 @@ openapi: 3.0.3
 
 info:
   title: PyJHora API
-  version: 0.2.0
+  version: 0.2.1
   description: |
-    A stateless JSON API for sidereal (Vedic) astrology: birth charts, divisional charts (vargas),
-    transits and Vimshottari dasha. Calculations are done by
-    [PyJHora](https://github.com/naturalstupid/PyJHora) and the Swiss Ephemeris.
+    A JSON API that calculates **Vedic astrology** charts: where the Sun, Moon and planets were in the
+    sky at a given moment and place, and the timeline of planetary periods that Vedic astrology uses
+    for timing.
 
-    ## Input
+    It does the **astronomy and arithmetic**, not interpretation. It tells you "the Moon was in Libra,
+    in the 10th house", not what that means for someone's life. Interpretation is up to your
+    application: an astrologer, your own rules, or an AI model you give this data to.
+
+    Calculations are done by [PyJHora](https://github.com/naturalstupid/PyJHora) and the Swiss Ephemeris.
+
+    New to astrology? Read **Astrology in five minutes**, then **Reading a chart** and
+    **Reading a dasha timeline**. Each walks through a real response.
+
+    # Astrology in five minutes
+
+    Everything in this API comes down to a few ideas.
+
+    ### The sky is a circle
+    Seen from Earth, the Sun, Moon and planets all travel along the same narrow band of sky, like
+    runners on one circular track. Positions on that track are measured in degrees, **0 to 360**.
+    In responses this is `longitude`.
+
+    ### Signs: the circle cut into 12
+    The track is cut into **12 equal slices of 30°**, the zodiac signs: Aries, Taurus, Gemini, Cancer,
+    Leo, Virgo, Libra, Scorpio, Sagittarius, Capricorn, Aquarius, Pisces. Think of them as the 12
+    hours on a clock face.
+
+    - `sign`: which slice something is in.
+    - `sign_index`: the same as a number, `0` = Aries to `11` = Pisces.
+    - `degree_in_sign`: how far into the slice, `0` to `30`. `0.5` has just entered; `29.5` is about to leave.
+
+    So `longitude = sign_index × 30 + degree_in_sign`. The Sun at 21.57° of Scorpio (index 7) is at 231.57°.
+
+    ### Nakshatras: a finer cut into 27
+    Vedic astrology also cuts the same circle into **27 slices of 13°20′**, called **nakshatras**
+    (lunar mansions). The Moon moves through roughly one a day, so they are used a lot for the Moon.
+    Each nakshatra is cut again into **4 quarters**, called **padas** (`1` to `4`).
+
+    Signs and nakshatras are just two rulers laid along the same circle, like inches and centimetres.
+
+    ### The nine "planets"
+    Vedic astrology uses nine bodies, called *grahas*, always in this order (`index` 0 to 8):
+
+    | # | Name | What it is |
+    |---|---|---|
+    | 0 | Sun | |
+    | 1 | Moon | |
+    | 2 | Mars | |
+    | 3 | Mercury | |
+    | 4 | Jupiter | |
+    | 5 | Venus | |
+    | 6 | Saturn | |
+    | 7 | Rahu | Not a physical body: one of the two points where the Moon's path crosses the Sun's path. Eclipses happen near them. |
+    | 8 | Ketu | The other crossing point, always exactly opposite Rahu (180° away). |
+
+    Uranus, Neptune and Pluto are not used in traditional Vedic astrology.
+
+    ### The ascendant: why birth time and place matter
+    As the Earth turns, a different part of the zodiac rises over the eastern horizon, a new sign
+    roughly **every two hours**. The sign rising at the moment of birth is the **ascendant**
+    (*lagna*). It is the single most personal point in a chart. Two people born on the same day in the
+    same city have the same planets, but a different ascendant if they were born a few hours apart.
+
+    ### Houses: the 12 areas of life
+    Starting from the ascendant's sign, the 12 signs are numbered as **houses 1 to 12**. Each house
+    traditionally stands for an area of life, for example house 1 the self, 7 partnerships, 10 career.
+    A planet's `house` says which area it falls in for this person.
+
+    This API uses **whole-sign houses**, the traditional Vedic method: the whole ascendant sign is
+    house 1, the next sign is house 2, and so on.
+
+    ### Why Vedic signs differ from "newspaper" signs
+    Western astrology measures the zodiac from the seasons. Vedic astrology measures it against the
+    fixed stars. Because the Earth's axis slowly wobbles, the two have drifted apart by about **24°**
+    today. That gap is the **ayanamsa**. Its exact value depends on which tradition you follow
+    (`LAHIRI`, the default, is the most widely used in India). Because of it, many people's Vedic Sun
+    sign is one sign earlier than their Western one.
+
+    # Reading a chart
+
+    `POST /v1/chart` returns everything about one moment: usually a birth. Here is the example
+    request (Chennai, 7 December 1996, 10:34 local time), field by field.
+
+    ### `input`: what was calculated
+    Your input as the API understood it. Check `utc_offset` here: it is the offset from UTC that was
+    actually in force at that date and place (5.5 hours for India). `julian_day` is an astronomer's
+    day count; you can ignore it.
+
+    ### `ayanamsa`: which zodiac was used
+    `{"mode": "LAHIRI", "value": 23.814256}`: the stars-based zodiac was 23.81° behind the
+    season-based one on that date. You only need this to compare with other software.
+
+    ### `ascendant`: the rising sign
+    ```json
+    { "sign": "Capricorn", "degree_in_sign": 22.45, "nakshatra": "Shravana", "pada": 4, ... }
+    ```
+    Capricorn was rising, so for this person **Capricorn is house 1**, Aquarius house 2, and so on round
+    to Sagittarius, house 12.
+
+    ### `planets`: where each planet was
+    Always nine entries, in the order Sun to Ketu:
+
+    | name | sign | degree | nakshatra | pada | house |
+    |---|---|---|---|---|---|
+    | Sun | Scorpio | 21.57 | Jyeshtha | 2 | 11 |
+    | Moon | Libra | 6.96 | Swati | 1 | 10 |
+    | Mars | Leo | 25.54 | Purva Phalguni | 4 | 8 |
+    | Mercury | Sagittarius | 9.94 | Mula | 3 | 12 |
+    | Jupiter | Sagittarius | 25.83 | Purva Ashadha | 4 | 12 |
+    | Venus | Libra | 23.72 | Vishakha | 2 | 10 |
+    | Saturn | Pisces | 6.81 | Uttara Bhadrapada | 2 | 3 |
+    | Rahu | Virgo | 11.70 | Hasta | 1 | 9 |
+    | Ketu | Pisces | 11.70 | Uttara Bhadrapada | 3 | 3 |
+
+    Read a row as a sentence: *"The Moon was 6.96° into Libra, in the nakshatra Swati, in the 10th house."*
+
+    Two yes/no flags come with each planet:
+    - `retrograde`: the planet *looks* as if it is moving backwards across the sky, as seen from Earth
+      (an optical effect, like overtaking a slower car). Only Mars, Mercury, Jupiter, Venus and Saturn
+      can be retrograde.
+    - `combust`: the planet is so close to the Sun that it would be lost in the Sun's glare.
+      Traditionally this weakens it. Never set for the Sun itself, Rahu or Ketu.
+
+    ### `divisional_charts`: zoomed-in charts
+    A divisional chart (*varga*) cuts every sign into N equal parts and maps each part to a sign,
+    giving a new, "zoomed-in" chart that astrologers read for one topic. `D1` is the main chart above.
+    Ask for others with `divisional_charts`:
+
+    | Chart | Name | Traditionally used for |
+    |---|---|---|
+    | D1 | Rasi | Everything: the main chart |
+    | D9 | Navamsa | Marriage and partnerships, and the underlying strength of planets. The most used after D1. |
+    | D10 | Dasamsa | Career |
+
+    Each chart is a list: the ascendant first, then the nine planets, each with its sign in *that*
+    chart. In the example, D9 gives a Cancer ascendant, the Sun in Capricorn and the Moon in Sagittarius.
+    (D9 lines up exactly with padas: each pada is one navamsa.)
+
+    ### `panchanga`: the Moon's day
+    - `tithi`: the lunar day. The Moon gains 12° on the Sun every lunar day, so a lunar month has 30
+      of them. `Shukla` paksha is the waxing half (new moon to full moon), `Krishna` the waning half.
+      `{"number": 27, "name": "Dwadashi", "paksha": "Krishna"}` is the 12th day of the waning half.
+    - `moon_nakshatra`, `moon_nakshatra_pada`: the Moon's nakshatra, often called the birth star.
+      It also decides where the dasha timeline starts (next section).
+
+    ### `engine`: how it was calculated
+    The API and PyJHora versions, whether precise ephemeris files were used, and where to get the
+    source code. Useful to log alongside saved charts.
+
+    # Reading a dasha timeline
+
+    `POST /v1/dasha/vimshottari` returns a person's life as a sequence of **planetary periods**.
+    Vedic astrologers use it for timing: which planet's themes are "active" at a given time.
+
+    ### How the timeline works
+    The **Vimshottari** system is a fixed **120-year cycle** of nine periods (*maha dashas*), always in
+    this order and always these lengths:
+
+    | Ketu | Venus | Sun | Moon | Mars | Rahu | Jupiter | Saturn | Mercury |
+    |---|---|---|---|---|---|---|---|---|
+    | 7 years | 20 | 6 | 10 | 7 | 18 | 16 | 19 | 17 |
+
+    Where a person *enters* the cycle depends on the Moon's nakshatra at birth. Each nakshatra belongs to
+    one planet, and how far the Moon had travelled through it decides how much of that planet's
+    period is left.
+
+    ### `balance_at_birth`
+    In the example the Moon was in Swati, which belongs to Rahu, and had only just entered it. So the
+    person was born near the start of Rahu's 18 years, with **17 years, 7 months, 7 days** left.
+
+    ### `periods`
+    Every period from birth, in order. Each has `lords`, `start`, `end` and `duration_years`.
+
+    - **The first period starts before birth.** It is listed from where it began in the cycle, so the
+      example's first Rahu period starts on 1996-07-15, about five months before the birth. Use
+      `balance_at_birth`, or clip `start` to the birth date, when showing it.
+    - With `levels: 1` you get the 9 maha dashas. Each level splits every period into nine smaller ones,
+      in the same order and proportions, starting with the period's own planet:
+      - `levels: 2` (the default): 81 periods. `["Jupiter", "Moon"]` reads *"Jupiter period, Moon
+        sub-period"* (*antardasha*).
+      - `levels: 3`: 729 periods, down to sub-sub-periods (*pratyantardasha*).
+    - `start` and `end` are local time at the birth place.
+
+    ### `running`: what's active now
+    Pass `on_date` to get the periods running on that date, from the broadest down. For the example on
+    2026-12-18:
+
+    ```json
+    [
+      { "lords": ["Jupiter"],         "start": "2014-07-15T20:42:16", "end": "2030-07-15T17:22:21" },
+      { "lords": ["Jupiter", "Moon"], "start": "2025-11-15T10:03:23", "end": "2027-03-14T02:38:50" }
+    ]
+    ```
+
+    Read: *"This person is in their Jupiter period (2014 to 2030), and within it the Moon sub-period
+    (November 2025 to March 2027)."* This is the usual answer to "what period am I in?".
+
+    # Transits
+
+    `POST /v1/transits` returns where the planets are at **any** moment: today, or a date in the
+    future. Astrologers compare these current positions with the birth chart ("Saturn is now passing
+    through your 3rd house").
+
+    The `house` in a transit response is counted from the ascendant *at that moment*. To place a
+    transiting planet in a **person's** houses, count from their **birth** ascendant instead:
+
+    ```
+    house = (transit_planet.sign_index - birth_chart.ascendant.sign_index + 12) % 12 + 1
+    ```
+
+    Example: on 2026-12-18 Saturn is in Pisces (`sign_index` 11). The example person's ascendant is
+    Capricorn (9). (11 - 9 + 12) % 12 + 1 = **house 3**.
+
+    # Using it in an application
+
+    ### What you need from the user
+    Date of birth, time of birth (as exact as possible: the ascendant changes every ~2 hours), and the
+    place. The API needs the place as `latitude`, `longitude` and a `timezone` such as `Asia/Kolkata`,
+    so turn the place name into these with a geocoding service first. Always send `timezone` rather than
+    a fixed `utc_offset` for births: it applies historical rules such as daylight saving and India's
+    wartime clock change.
+
+    ### Typical calls
+    | You want to... | Call | Use |
+    |---|---|---|
+    | Show a birth chart | `/v1/chart` | `ascendant`, `planets` (sign, house) |
+    | Draw a chart diagram | `/v1/chart` | Place each planet by `sign_index` (South Indian style, fixed signs) or by `house` (North Indian style, fixed houses) |
+    | Show "your Moon sign / birth star" | `/v1/chart` | `planets[1].sign`, `panchanga.moon_nakshatra` |
+    | Show "your current period" | `/v1/dasha/vimshottari` with `on_date` = today | `running` |
+    | Show a life timeline | `/v1/dasha/vimshottari` with `levels: 1` or `2` | `periods` |
+    | Daily or yearly forecasts | `/v1/transits` for the date, plus the saved birth chart | Transit houses, counted from the birth ascendant (above) |
+
+    A birth chart never changes, so calculate it once and store the response. Transits and the
+    running period change with time, so calculate them when needed.
+
+    ### Answering questions with an AI model
+    The responses are designed to be handed to a language model as facts. For a question such as
+    *"How will my career go next year?"*:
+
+    1. Fetch (or load the saved) chart with `divisional_charts: [1, 9, 10]`.
+    2. Fetch the dasha with `on_date` set to today, and transits for the coming months.
+    3. Give the model the question plus a compact summary: the ascendant, each planet's sign, house,
+       nakshatra and flags, the D10 placements, the running periods and the relevant transits.
+    4. Ask it to answer only from those facts and to name the placements it relied on.
+
+    The model then reasons about meaning; the API makes sure the facts are correct.
+
+    ### What the API does not do
+    - Interpretation or predictions.
+    - Turning place names into coordinates and time zones.
+    - Compatibility matching, yogas, planetary strengths or other dasha systems (not yet).
+
+    # Reference
+
+    ### Input
     Every calculation request describes a moment at a place: a **local** `date` and `time`,
     `latitude` and `longitude`, and **exactly one** of:
 
@@ -16,21 +266,39 @@ info:
       daylight saving are applied, e.g. India's +06:30 war time in 1942-45.
     - `utc_offset`: a fixed offset from UTC in hours, such as `5.5`.
 
-    ## Conventions
-    - Positions are sidereal, using the requested ayanamsa (default `LAHIRI`).
+    ### Conventions
+    - Positions are sidereal (star-based), using the requested ayanamsa (default `LAHIRI`).
     - Indexes: planets `0 = Sun ... 8 = Ketu`; signs `0 = Aries ... 11 = Pisces`;
-      nakshatras `0 = Ashwini ... 26 = Revati`.
+      nakshatras `0 = Ashwini ... 26 = Revati`. `GET /v1/meta` returns the full name lists.
     - `house` is the whole-sign house counted from the ascendant.
     - Dasha date-times are local time at the birth place, without an offset.
     - Rahu and Ketu are true nodes; their `retrograde` flag is not set.
 
-    ## Errors
+    ### Glossary
+    | Term | Meaning |
+    |---|---|
+    | Ascendant, lagna | The sign rising in the east at the moment; house 1 |
+    | Ayanamsa | The gap between the star-based and season-based zodiacs, ~24° today |
+    | Dasha | A planetary period in a person's timeline |
+    | Antardasha, pratyantardasha | Sub-period, sub-sub-period |
+    | Graha | Planet (the nine bodies, including Rahu and Ketu) |
+    | House, bhava | One of 12 areas of life, counted from the ascendant |
+    | Nakshatra | One of 27 lunar mansions, 13°20′ each |
+    | Pada | A quarter of a nakshatra, 3°20′ |
+    | Paksha | Half of the lunar month: Shukla (waxing) or Krishna (waning) |
+    | Panchanga | The Hindu almanac: tithi, nakshatra and other daily factors |
+    | Rasi | Sign; also the main (D1) chart |
+    | Tithi | Lunar day, 1 to 30 |
+    | Varga | Divisional chart (D9, D10, ...) |
+    | Vimshottari | The 120-year dasha system used here |
+
+    ### Errors
     Errors use [RFC 7807](https://www.rfc-editor.org/rfc/rfc7807) problem details
     (`application/problem+json`):
     - `400` the request is malformed or invalid (schema, time zone, unavailable option).
     - `422` the request is valid but cannot be calculated (e.g. a date outside the ephemeris range).
 
-    ## License
+    ### License
     The service is licensed AGPL-3.0-or-later. Every response reports where to get its source code
     in `engine.source_code`.
   license:
@@ -291,7 +559,9 @@ components:
 
     AyanamsaMode:
       type: string
-      description: Sidereal zodiac mode. `TRUE_*` modes need Swiss Ephemeris data files; see `/v1/meta`.
+      description: |
+        Which star-based zodiac to use. Traditions differ slightly; `LAHIRI` is the most widely used in India.
+        `TRUE_*` modes need Swiss Ephemeris data files; see `/v1/meta` for what this deployment supports.
       default: LAHIRI
       enum:
         - FAGAN
@@ -317,7 +587,7 @@ components:
 
     DivisionalChartFactor:
       type: integer
-      description: Varga factor, e.g. 1 = rasi (D1), 9 = navamsa (D9), 10 = dasamsa (D10).
+      description: Which divisional chart, e.g. 1 = main chart (D1), 9 = navamsa (D9), 10 = dasamsa (D10).
       enum: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 16, 20, 24, 27, 30, 40, 45, 60, 81, 108, 144, 150]
 
     ChartRequest:
@@ -329,7 +599,7 @@ components:
               $ref: "#/components/schemas/AyanamsaMode"
             divisional_charts:
               type: array
-              description: Varga factors to include. Duplicates are ignored.
+              description: Which divisional charts to include. Duplicates are ignored.
               items:
                 $ref: "#/components/schemas/DivisionalChartFactor"
               minItems: 0
@@ -357,13 +627,13 @@ components:
               minimum: 1
               maximum: 3
               default: 2
-              description: 1 = maha dasha, 2 = + antardasha, 3 = + pratyantardasha.
+              description: How finely to split the timeline. 1 = the 9 main periods, 2 = also sub-periods (81), 3 = also sub-sub-periods (729).
               example: 2
             on_date:
               type: string
               format: date
               pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
-              description: Also return the periods running on this date (noon, local time at the birth place).
+              description: Also return the periods active on this date (at noon, local time at the birth place), e.g. today.
               example: "2026-12-18"
 
     # ------------------------------------------------------------ responses
@@ -414,7 +684,7 @@ components:
 
     ResolvedInput:
       type: object
-      description: The input as interpreted, including the UTC offset actually used.
+      description: Your input as the API understood it, including the UTC offset that was in force at that date and place.
       required: [date, time, latitude, longitude, utc_offset, julian_day, place_name]
       properties:
         date:
@@ -441,7 +711,7 @@ components:
         julian_day:
           type: number
           format: double
-          description: Julian day of the local date-time (PyJHora convention).
+          description: An astronomer's continuous day count for the moment (PyJHora convention, from local time). Safe to ignore.
           example: 2450424.940278
         place_name:
           type: string
@@ -449,6 +719,7 @@ components:
 
     Ayanamsa:
       type: object
+      description: Which star-based zodiac was used, and its offset from the season-based (Western) zodiac.
       required: [mode, value]
       properties:
         mode:
@@ -456,48 +727,53 @@ components:
         value:
           type: number
           format: double
-          description: Ayanamsa in degrees at that moment.
+          description: Degrees between the star-based and season-based zodiacs at that moment (about 24° today).
           example: 23.814256
 
     Position:
       type: object
+      description: Where something is on the zodiac circle, as a sign, a nakshatra and a pada.
       required: [sign, sign_index, degree_in_sign, longitude, nakshatra, nakshatra_index, pada]
       properties:
         sign:
           type: string
+          description: Which of the 12 zodiac signs (30° slices of the sky) it is in.
           example: Capricorn
         sign_index:
           type: integer
           minimum: 0
           maximum: 11
-          description: 0 = Aries ... 11 = Pisces.
+          description: The sign as a number, 0 = Aries ... 11 = Pisces.
           example: 9
         degree_in_sign:
           type: number
           format: double
           minimum: 0
           maximum: 30
+          description: How far into the sign, 0 (just entered) to 30 (about to leave).
           example: 22.445759
         longitude:
           type: number
           format: double
           minimum: 0
           maximum: 360
-          description: Sidereal longitude in degrees.
+          description: Position on the full 360° circle, counted from the start of Aries. Equals `sign_index * 30 + degree_in_sign`.
           example: 292.445759
         nakshatra:
           type: string
+          description: Which of the 27 lunar mansions (13°20′ slices of the sky) it is in.
           example: Shravana
         nakshatra_index:
           type: integer
           minimum: 0
           maximum: 26
-          description: 0 = Ashwini ... 26 = Revati.
+          description: The nakshatra as a number, 0 = Ashwini ... 26 = Revati.
           example: 21
         pada:
           type: integer
           minimum: 1
           maximum: 4
+          description: Which quarter of the nakshatra, 1 to 4.
           example: 4
 
     Planet:
@@ -509,28 +785,32 @@ components:
             name:
               type: string
               enum: [Sun, Moon, Mars, Mercury, Jupiter, Venus, Saturn, Rahu, Ketu]
+              description: Rahu and Ketu are not bodies but the two points where the Moon's path crosses the Sun's.
               example: Sun
             index:
               type: integer
               minimum: 0
               maximum: 8
-              description: 0 = Sun ... 8 = Ketu.
+              description: The planet as a number, 0 = Sun ... 8 = Ketu. Planets are always listed in this order.
               example: 0
             house:
               type: integer
               minimum: 1
               maximum: 12
-              description: Whole-sign house counted from the ascendant.
+              description: Which of the 12 houses (areas of life) it is in. The ascendant's sign is house 1, the next sign house 2, and so on.
               example: 11
             retrograde:
               type: boolean
+              description: The planet appears to move backwards as seen from Earth. Only Mars, Mercury, Jupiter, Venus and Saturn can be retrograde.
               example: false
             combust:
               type: boolean
+              description: The planet is so close to the Sun it would be hidden in its glare. Never set for the Sun, Rahu or Ketu.
               example: false
 
     VargaPlacement:
       type: object
+      description: Where the ascendant or a planet falls in a divisional chart.
       required: [body, sign, sign_index, degree_in_sign]
       properties:
         body:
@@ -558,23 +838,27 @@ components:
           type: integer
           minimum: 1
           maximum: 30
-          description: 1-15 bright half (Shukla), 16-30 dark half (Krishna).
+          description: Lunar day of the month. 1-15 are the waxing half (Shukla, new moon to full moon), 16-30 the waning half (Krishna).
           example: 27
         name:
           type: string
+          description: Name of the day within its half, e.g. Dwadashi = 12th. Day 15 is Purnima (full moon) or Amavasya (new moon).
           example: Dwadashi
         paksha:
+          description: Shukla = waxing half of the lunar month, Krishna = waning half.
           type: string
           enum: [Shukla, Krishna]
 
     Panchanga:
       type: object
+      description: Lunar-calendar facts about the moment.
       required: [tithi, moon_nakshatra, moon_nakshatra_pada]
       properties:
         tithi:
           $ref: "#/components/schemas/Tithi"
         moon_nakshatra:
           type: string
+          description: The Moon's nakshatra, often called the birth star. It decides where the dasha timeline starts.
           example: Swati
         moon_nakshatra_pada:
           type: integer
@@ -594,13 +878,17 @@ components:
           $ref: "#/components/schemas/Position"
         planets:
           type: array
+          description: The nine planets, always in the order Sun, Moon, Mars, Mercury, Jupiter, Venus, Saturn, Rahu, Ketu.
           minItems: 9
           maxItems: 9
           items:
             $ref: "#/components/schemas/Planet"
         divisional_charts:
           type: object
-          description: Keyed by chart name (`D1`, `D9`, ...); the ascendant first, then the planets.
+          description: |
+            "Zoomed-in" charts, keyed by name (`D1`, `D9`, ...). Each is a list: the ascendant first, then the
+            nine planets, with their sign in that chart. D1 is the main chart, D9 (navamsa) is used for marriage
+            and planetary strength, D10 (dasamsa) for career.
           additionalProperties:
             type: array
             items:
@@ -637,13 +925,14 @@ components:
 
     DashaPeriod:
       type: object
+      description: One planetary period in the timeline.
       required: [lords, start, end]
       properties:
         lords:
           type: array
           minItems: 1
           maxItems: 3
-          description: Maha dasha lord first, then sub-period lords.
+          description: The planets ruling the period, broadest first. `[Jupiter, Moon]` = Jupiter period, Moon sub-period.
           items:
             type: string
             enum: [Sun, Moon, Mars, Mercury, Jupiter, Venus, Saturn, Rahu, Ketu]
@@ -661,6 +950,7 @@ components:
 
     DashaBalance:
       type: object
+      description: How much of the first period was left at birth. The first period in `periods` starts before birth.
       required: [years, months, days]
       properties:
         years:
@@ -688,12 +978,13 @@ components:
           $ref: "#/components/schemas/DashaBalance"
         periods:
           type: array
+          description: Every period from birth, in order. The first one starts before birth; see `balance_at_birth`.
           items:
             $ref: "#/components/schemas/DashaPeriod"
         running:
           type: array
           nullable: true
-          description: Periods running on `on_date`, from maha dasha down to the requested level. Null without `on_date`.
+          description: The periods active on `on_date`, broadest first (period, sub-period, ...). Null without `on_date`.
           items:
             $ref: "#/components/schemas/DashaPeriod"
         engine:
