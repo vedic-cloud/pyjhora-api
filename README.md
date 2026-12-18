@@ -39,7 +39,7 @@ Use any OpenAPI 3.0 generator, and pin a release URL so your client doesn't chan
 ```sh
 npx @openapitools/openapi-generator-cli generate \
   -g python \
-  -i https://vedic-cloud.github.io/pyjhora-api/v/0.2.0/openapi.yaml \
+  -i https://vedic-cloud.github.io/pyjhora-api/v/0.3.0/openapi.yaml \
   -o pyjhora-client
 # or -g typescript-fetch, go, java, csharp, kotlin, rust, ...
 ```
@@ -49,13 +49,20 @@ import pyjhora_client as pc
 
 with pc.ApiClient(pc.Configuration(host="http://localhost:8000")) as api:
     chart = pc.ChartsApi(api).calculate_chart(
-        pc.ChartRequest(date="1996-12-07", time="10:34", latitude=13.0878, longitude=80.2785, timezone="Asia/Kolkata")
+        pc.CalculateChartRequest(
+            date_time=pc.CivilDateTime(
+                year=1996, month=12, day=7, hours=10, minutes=34, time_zone=pc.TimeZone(id="Asia/Kolkata")
+            ),
+            location=pc.LatLng(latitude=13.0878, longitude=80.2785),
+        )
     )
-    print(chart.ascendant.sign)  # Capricorn
+    print(chart.ascendant.sign)  # Sign.CAPRICORN
 ```
 
-Errors are [RFC 7807](https://www.rfc-editor.org/rfc/rfc7807) `application/problem+json`:
-`400` for invalid input, `422` for valid input that can't be calculated.
+The API follows [Google's API design guide](https://google.aip.dev/): custom methods such as
+`POST /v1/charts:calculate`, camelCase JSON, `UPPER_SNAKE_CASE` enums, Google's common types for dates,
+times and places, and Google's error format (`{"error": {"code", "message", "status", "details"}}`, with a
+machine-readable `ErrorInfo.reason`). See **API conventions** in the docs.
 
 ## Quick start
 
@@ -100,23 +107,21 @@ with `openapi.yaml` and `openapi.json` attached. Every push to `main` refreshes 
 
 | Method | Path | Returns |
 |---|---|---|
+| `POST` | `/v1/charts:calculate` | Birth chart: ascendant, planets (sign, degree, nakshatra, pada, house, retrograde, combust), requested divisional charts, tithi |
+| `POST` | `/v1/transits:calculate` | Planet positions and ascendant at any moment and place |
+| `POST` | `/v1/dashas:calculate` | A dasha timeline (`system: VIMSHOTTARI`) to 1–3 levels, plus the periods active on a given date |
+| `GET` | `/v1/capabilities` | Supported ayanamsas, divisional charts and dasha systems, and enum values in index order |
 | `GET` | `/health` | Liveness check |
-| `GET` | `/v1/meta` | Supported ayanamsas, varga factors and the name lists used in responses |
-| `POST` | `/v1/chart` | Birth chart: ascendant, planets (sign, degree, nakshatra, pada, house, retrograde, combust), requested divisional charts, tithi |
-| `POST` | `/v1/transits` | Planet positions and ascendant at any moment and place |
-| `POST` | `/v1/dasha/vimshottari` | Vimshottari periods to 1–3 levels, plus the periods running on a given date |
 
 ### Example
 
 ```sh
-curl -s localhost:8000/v1/chart -H 'Content-Type: application/json' -d '{
-  "date": "1996-12-07",
-  "time": "10:34",
-  "latitude": 13.0878,
-  "longitude": 80.2785,
-  "timezone": "Asia/Kolkata",
+curl -s 'localhost:8000/v1/charts:calculate' -H 'Content-Type: application/json' -d '{
+  "dateTime": { "year": 1996, "month": 12, "day": 7, "hours": 10, "minutes": 34,
+                "timeZone": { "id": "Asia/Kolkata" } },
+  "location": { "latitude": 13.0878, "longitude": 80.2785 },
   "ayanamsa": "LAHIRI",
-  "divisional_charts": [1, 9, 10]
+  "divisionalChartFactors": [1, 9, 10]
 }'
 ```
 
@@ -124,36 +129,37 @@ Abridged response:
 
 ```json
 {
-  "input": { "utc_offset": 5.5, "julian_day": 2450424.94028, "...": "..." },
-  "ayanamsa": { "mode": "LAHIRI", "value": 23.814256 },
-  "ascendant": { "sign": "Capricorn", "degree_in_sign": 22.445759, "nakshatra": "Shravana", "pada": 4, "...": "..." },
+  "input": { "utcOffset": "19800s", "julianDay": 2450424.94028, "...": "..." },
+  "ayanamsa": { "ayanamsa": "LAHIRI", "degrees": 23.814256 },
+  "ascendant": { "sign": "CAPRICORN", "degreeInSign": 22.445759, "nakshatra": "SHRAVANA", "pada": 4, "...": "..." },
   "planets": [
-    { "name": "Sun", "sign": "Scorpio", "degree_in_sign": 21.565, "nakshatra": "Jyeshtha", "pada": 2,
+    { "planet": "SUN", "sign": "SCORPIO", "degreeInSign": 21.565282, "nakshatra": "JYESHTHA", "pada": 2,
       "house": 11, "retrograde": false, "combust": false, "...": "..." }
   ],
-  "divisional_charts": { "D1": ["..."], "D9": ["..."], "D10": ["..."] },
-  "panchanga": { "tithi": { "number": 27, "name": "Dwadashi", "paksha": "Krishna" }, "moon_nakshatra": "Swati", "moon_nakshatra_pada": 1 },
-  "engine": { "api_version": "0.2.0", "pyjhora_version": "5.0.6", "ephemeris": "swiss-ephemeris-files", "source_code": "https://github.com/vedic-cloud/pyjhora-api" }
+  "divisionalCharts": [ { "factor": 1, "...": "..." }, { "factor": 9, "...": "..." }, { "factor": 10, "...": "..." } ],
+  "panchanga": { "tithi": { "number": 27, "paksha": "KRISHNA", "day": "DWADASHI" }, "moonNakshatra": "SWATI", "moonNakshatraPada": 1 },
+  "engine": { "apiVersion": "0.3.0", "pyjhoraVersion": "5.0.6", "ephemeris": "SWISS_EPHEMERIS_FILES", "sourceCodeUri": "https://github.com/vedic-cloud/pyjhora-api" }
 }
 ```
 
 ### Input
 
-Every request needs `date`, `time`, `latitude`, `longitude`, and **exactly one** of:
+Every calculation takes a `dateTime` (`google.type.DateTime`: local clock time at the place) and a
+`location` (`google.type.LatLng`). `dateTime` needs **exactly one** of:
 
-- `timezone`: an IANA zone name (recommended; historical offsets and daylight saving handled), or
-- `utc_offset`: a fixed offset in hours, e.g. `5.5`.
+- `timeZone.id`: an IANA zone name (recommended; historical offsets and daylight saving handled), or
+- `utcOffset`: a fixed offset as a duration, e.g. `"19800s"` for +5:30.
 
-Optional: `ayanamsa` (default `LAHIRI`; see `/v1/meta`), `place_name` (label only).
-
-The full schema of every request and response is in the [spec](spec/openapi.yaml) and the docs.
+Optional: `ayanamsa` (default `LAHIRI`; see `/v1/capabilities`), `placeName` (label only). Unknown
+fields are rejected. The full schema of every request and response is in the [spec](spec/openapi.yaml)
+and the docs.
 
 ### Conventions
 
 - Positions are **sidereal**, using the requested ayanamsa.
 - Indexes: planets `0 = Sun … 8 = Ketu`; signs `0 = Aries … 11 = Pisces`; nakshatras `0 = Ashwini … 26 = Revati`.
 - `house` is the whole-sign house counted from the ascendant.
-- Dasha start and end times are local time at the birth place.
+- Dasha `startTime` and `endTime` are UTC timestamps.
 - Rahu and Ketu are true nodes (PyJHora's default); their `retrograde` flag is not set.
 
 ## Swiss Ephemeris data

@@ -6,10 +6,10 @@ match the response schemas, and rejects schema-invalid input.
 
 One check is left out: `positive_data_acceptance` ("every schema-valid request succeeds").
 Some rules are semantic and live in the operation descriptions rather than the schema, and
-are answered with a documented 400:
-- exactly one of `timezone` / `utc_offset` (kept out of the schema so client generators
-  produce simple types),
-- `timezone` must be a real IANA zone,
+are answered with a documented 400 INVALID_ARGUMENT:
+- exactly one of `dateTime.timeZone` / `dateTime.utcOffset` (as in google.type.DateTime),
+- `timeZone.id` must be a real IANA zone, `utcOffset` within ±14 hours,
+- `dateTime` / `referenceDate` must be real calendar dates (no 30 February),
 - `TRUE_*` ayanamsas need Swiss Ephemeris data files on the deployment.
 """
 

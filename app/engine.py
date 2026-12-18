@@ -88,11 +88,22 @@ class EngineError(Exception):
 
 
 class InputError(ValueError):
-    """A request that is well-formed but asks for something invalid."""
+    """A request that is well-formed but asks for something invalid.
+
+    `reason` is the machine-readable ErrorInfo reason (UPPER_SNAKE_CASE), `metadata` its details.
+    """
+
+    def __init__(self, message: str, reason: str, metadata: dict[str, str] | None = None):
+        super().__init__(message)
+        self.reason = reason
+        self.metadata = metadata or {}
 
 
 class TimezoneError(InputError):
     """An unknown IANA time zone name."""
+
+    def __init__(self, timezone: str):
+        super().__init__(f"Unknown time zone: {timezone!r}", "TIME_ZONE_UNKNOWN", {"timeZone": timezone})
 
 
 @dataclasses.dataclass(frozen=True)
@@ -104,9 +115,9 @@ class Query:
     latitude: float
     longitude: float
     timezone: str | None = None
-    utc_offset: float | None = None
+    utc_offset: float | None = None  # hours
     place_name: str = ""
-    ayanamsa: str = "LAHIRI"
+    ayanamsa: str = "LAHIRI"  # PyJHora's spelling, e.g. "KP-SENTHIL"
     divisional_charts: tuple[int, ...] = (1, 9)
     levels: int = 2
     on_date: dt.date | None = None
@@ -114,11 +125,22 @@ class Query:
 
 def engine_info() -> dict:
     return {
-        "api_version": API_VERSION,
-        "pyjhora_version": PYJHORA_VERSION,
-        "ephemeris": "swiss-ephemeris-files" if HAS_EPHEMERIS_FILES else "moshier",
-        "source_code": SOURCE_URL,
+        "apiVersion": API_VERSION,
+        "pyjhoraVersion": PYJHORA_VERSION,
+        "ephemeris": "SWISS_EPHEMERIS_FILES" if HAS_EPHEMERIS_FILES else "MOSHIER",
+        "sourceCodeUri": SOURCE_URL,
     }
+
+
+def ayanamsa_enum(mode: str) -> str:
+    """API enum for a PyJHora ayanamsa mode: `KP-SENTHIL` -> `KP_SENTHIL`."""
+    return names.enum_value(mode)
+
+
+def duration(seconds: float) -> str:
+    """google.protobuf.Duration JSON: `19800s`, `19270.08s`."""
+    text = f"{round(seconds, 6):.6f}".rstrip("0").rstrip(".")
+    return f"{text}s"
 
 
 # ------------------------------------------------------------------ helpers
@@ -130,8 +152,8 @@ def resolve_utc_offset(date: dt.date, time: dt.time, timezone: str | None, utc_o
         return float(utc_offset)
     try:
         tz = ZoneInfo(timezone)  # type: ignore[arg-type]
-    except (ZoneInfoNotFoundError, ValueError) as exc:
-        raise TimezoneError(f"Unknown time zone: {timezone!r}") from exc
+    except (ZoneInfoNotFoundError, ValueError, OSError) as exc:
+        raise TimezoneError(str(timezone)) from exc
     local = dt.datetime.combine(date, time.replace(tzinfo=None)).replace(tzinfo=tz)
     offset = local.utcoffset()
     assert offset is not None
@@ -144,24 +166,24 @@ def _position(longitude: float) -> dict:
     nak = min(int(longitude // _NAKSHATRA_SPAN), 26)
     pada = min(int((longitude - nak * _NAKSHATRA_SPAN) // _PADA_SPAN) + 1, 4)
     return {
-        "sign": names.SIGNS[sign],
-        "sign_index": sign,
-        "degree_in_sign": round(longitude - sign * 30, 6),
-        "longitude": round(longitude, 6),
-        "nakshatra": names.NAKSHATRAS[nak],
-        "nakshatra_index": nak,
+        "sign": names.SIGN_ENUMS[sign],
+        "signIndex": sign,
+        "degreeInSign": round(longitude - sign * 30, 6),
+        "siderealLongitude": round(longitude, 6),
+        "nakshatra": names.NAKSHATRA_ENUMS[nak],
+        "nakshatraIndex": nak,
         "pada": pada,
     }
 
 
 def _tithi(number: int) -> dict:
     if number <= 15:
-        paksha, n = "Shukla", number
-        name = "Purnima" if n == 15 else names.TITHIS[n - 1]
+        paksha, n = "SHUKLA", number
+        day = "PURNIMA" if n == 15 else names.TITHIS[n - 1]
     else:
-        paksha, n = "Krishna", number - 15
-        name = "Amavasya" if n == 15 else names.TITHIS[n - 1]
-    return {"number": number, "name": name, "paksha": paksha}
+        paksha, n = "KRISHNA", number - 15
+        day = "AMAVASYA" if n == 15 else names.TITHIS[n - 1]
+    return {"number": number, "paksha": paksha, "day": names.enum_value(day)}
 
 
 def _tuple_to_datetime(t) -> dt.datetime:
@@ -171,8 +193,16 @@ def _tuple_to_datetime(t) -> dt.datetime:
     return value.replace(microsecond=0) + dt.timedelta(seconds=round(value.microsecond / 1e6))
 
 
+def _nominal_years(lords) -> float:
+    """Length of a Vimshottari (sub-)period in dasha years: 16 for Jupiter, 16 * 10 / 120 for Jupiter-Moon."""
+    years = 1.0
+    for i, lord in enumerate(lords):
+        years *= vimsottari.vimsottari_dict[lord] / (120 if i else 1)
+    return years
+
+
 def _lords(t) -> list[str]:
-    return [names.PLANETS[i] for i in t]
+    return [names.PLANET_ENUMS[i] for i in t]
 
 
 class _Context:
@@ -183,15 +213,13 @@ class _Context:
         self.place = drik.Place(place_name or "place", latitude, longitude, offset)
         self.jd = utils.julian_day_number((date.year, date.month, date.day), (time.hour, time.minute, time.second))
         self.ayanamsa = ayanamsa
-        self.resolved = {
-            "date": date.isoformat(),
-            "time": time.replace(tzinfo=None).isoformat(timespec="seconds"),
-            "latitude": latitude,
-            "longitude": longitude,
-            "utc_offset": offset,
-            "julian_day": self.jd,
-            "place_name": place_name,
-        }
+        # Completed by the HTTP layer with the echoed request fields.
+        self.resolved = {"utcOffset": duration(offset * 3600), "julianDay": self.jd}
+
+    def to_utc(self, local: dt.datetime) -> str:
+        """A local date-time at the place, as a UTC RFC 3339 timestamp."""
+        utc = local - dt.timedelta(hours=self.offset)
+        return utc.replace(microsecond=0).isoformat() + "Z"
 
 
 def _context(req: Query) -> _Context:
@@ -201,7 +229,7 @@ def _context(req: Query) -> _Context:
 
 def _set_ayanamsa(ctx: _Context) -> dict:
     drik.set_ayanamsa_mode(ctx.ayanamsa, jd=ctx.jd)
-    return {"mode": ctx.ayanamsa, "value": round(drik.get_ayanamsa_value(ctx.jd), 6)}
+    return {"ayanamsa": ayanamsa_enum(ctx.ayanamsa), "degrees": round(drik.get_ayanamsa_value(ctx.jd), 6)}
 
 
 def _rasi(ctx: _Context) -> tuple[dict, list[dict], list]:
@@ -218,8 +246,8 @@ def _rasi(ctx: _Context) -> tuple[dict, list[dict], list]:
         pos = _position(sign * 30 + deg)
         planets.append(
             {
-                "name": names.PLANETS[body],
-                "index": body,
+                "planet": names.PLANET_ENUMS[body],
+                "planetIndex": body,
                 **pos,
                 "house": (sign - asc_sign) % 12 + 1,
                 "retrograde": body in retro,
@@ -229,12 +257,17 @@ def _rasi(ctx: _Context) -> tuple[dict, list[dict], list]:
     return ascendant, planets, d1
 
 
-def _varga(d) -> list[dict]:
-    out = []
+def _varga(factor: int, d) -> dict:
+    def placement(sign, deg) -> dict:
+        return {"sign": names.SIGN_ENUMS[sign], "signIndex": sign, "degreeInSign": round(deg, 6)}
+
+    chart = {"factor": factor, "ascendant": None, "planets": []}
     for body, (sign, deg) in d:
-        label = "Ascendant" if body == "L" else names.PLANETS[body]
-        out.append({"body": label, "sign": names.SIGNS[sign], "sign_index": sign, "degree_in_sign": round(deg, 6)})
-    return out
+        if body == "L":
+            chart["ascendant"] = placement(sign, deg)
+        elif body in range(len(names.PLANETS)):
+            chart["planets"].append({"planet": names.PLANET_ENUMS[body], **placement(sign, deg)})
+    return chart
 
 
 @contextlib.contextmanager
@@ -257,10 +290,10 @@ def chart(req: Query) -> dict:
     with _calculating():
         ayanamsa = _set_ayanamsa(ctx)
         ascendant, planets, d1 = _rasi(ctx)
-        vargas = {}
+        vargas = []
         for factor in req.divisional_charts:
             d = d1 if factor == 1 else charts.divisional_chart(ctx.jd, ctx.place, divisional_chart_factor=factor)
-            vargas[f"D{factor}"] = _varga(d)
+            vargas.append(_varga(factor, d))
         tithi_number = int(drik.tithi(ctx.jd, ctx.place)[0])
     moon = planets[1]
     return {
@@ -268,11 +301,11 @@ def chart(req: Query) -> dict:
         "ayanamsa": ayanamsa,
         "ascendant": ascendant,
         "planets": planets,
-        "divisional_charts": vargas,
+        "divisionalCharts": vargas,
         "panchanga": {
             "tithi": _tithi(tithi_number),
-            "moon_nakshatra": moon["nakshatra"],
-            "moon_nakshatra_pada": moon["pada"],
+            "moonNakshatra": moon["nakshatra"],
+            "moonNakshatraPada": moon["pada"],
         },
         "engine": engine_info(),
     }
@@ -307,43 +340,44 @@ def vimshottari(req: Query) -> dict:
             running_rows = vimsottari.get_running_dhasa_for_given_date(
                 jd_on, ctx.jd, ctx.place, dhasa_level_index=req.levels
             )
+        # PyJHora sets its dasha-year length (days) during the calculation; read it under the lock.
+        year_days = vimsottari.year_duration
 
     periods = []
-    for i, (lords, start, duration) in enumerate(rows):
+    for i, (lords, start, length) in enumerate(rows):
         begin = _tuple_to_datetime(start)
         if i + 1 < len(rows):
             end = _tuple_to_datetime(rows[i + 1][1])
         else:
-            end = begin + dt.timedelta(days=float(duration) * vimsottari.year_duration)
+            end = begin + dt.timedelta(days=float(length) * year_days)
             end = end.replace(microsecond=0)
         periods.append(
             {
                 "lords": _lords(lords),
-                "start": begin.isoformat(),
-                "end": end.isoformat(),
-                "duration_years": round(float(duration), 6),
+                "startTime": ctx.to_utc(begin),
+                "endTime": ctx.to_utc(end),
+                "durationYears": round(float(length), 6),
             }
         )
 
-    running = None
-    if running_rows is not None:
-        running = [
+    active = []
+    for lords, start, end in (running_rows or [])[: req.levels]:
+        active.append(
             {
                 "lords": _lords(lords),
-                "start": _tuple_to_datetime(start).isoformat(),
-                "end": _tuple_to_datetime(end).isoformat(),
-                "duration_years": None,
+                "startTime": ctx.to_utc(_tuple_to_datetime(start)),
+                "endTime": ctx.to_utc(_tuple_to_datetime(end)),
+                "durationYears": round(_nominal_years(lords), 6),
             }
-            for lords, start, end in running_rows[: req.levels]
-        ]
+        )
 
     years, months, days = balance
     return {
         "input": ctx.resolved,
         "ayanamsa": ayanamsa,
-        "balance_at_birth": {"years": int(years), "months": int(months), "days": int(days)},
+        "system": "VIMSHOTTARI",
+        "balanceAtBirth": {"years": int(years), "months": int(months), "days": int(days)},
         "periods": periods,
-        "system": "vimshottari",
-        "running": running,
+        "activePeriods": active,
         "engine": engine_info(),
     }

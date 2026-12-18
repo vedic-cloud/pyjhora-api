@@ -16,14 +16,23 @@ from app.main import create_app
 # Response validation on: every test also checks responses against spec/openapi.yaml.
 client = create_app(validate_responses=True).test_client()
 
-CHENNAI = {
-    "date": "1996-12-07",
-    "time": "10:34",
-    "latitude": 13.0878,
-    "longitude": 80.2785,
-    "timezone": "Asia/Kolkata",
-    "place_name": "Chennai",
-}
+CHART = "/v1/charts:calculate"
+TRANSITS = "/v1/transits:calculate"
+DASHAS = "/v1/dashas:calculate"
+
+
+def moment(year, month, day, hours, minutes, lat=13.0878, lng=80.2785, **zone):
+    """A request body for a local moment at a place. Pass time_zone=... or utc_offset=..."""
+    when = {"year": year, "month": month, "day": day, "hours": hours, "minutes": minutes}
+    if "time_zone" in zone:
+        when["timeZone"] = {"id": zone["time_zone"]}
+    if "utc_offset" in zone:
+        when["utcOffset"] = zone["utc_offset"]
+    return {"dateTime": when, "location": {"latitude": lat, "longitude": lng}}
+
+
+CHENNAI = {**moment(1996, 12, 7, 10, 34, time_zone="Asia/Kolkata"), "placeName": "Chennai"}
+DELHI_2024 = {"lat": 28.61, "lng": 77.21, "utc_offset": "19800s"}
 
 
 def post(path, body):
@@ -32,8 +41,26 @@ def post(path, body):
     return response.json()
 
 
+def error(path, body):
+    response = client.post(path, json=body)
+    assert response.status_code == 400, response.text
+    assert response.headers["content-type"].startswith("application/json")
+    err = response.json()["error"]
+    assert err["code"] == 400
+    assert err["details"][0]["@type"] == "type.googleapis.com/google.rpc.ErrorInfo"
+    return err
+
+
+def reason(path, body):
+    return error(path, body)["details"][0]["reason"]
+
+
+def with_date_time(**changes):
+    return {**CHENNAI, "dateTime": {**CHENNAI["dateTime"], **changes}}
+
+
 def planet(chart, name):
-    return next(p for p in chart["planets"] if p["name"] == name)
+    return next(p for p in chart["planets"] if p["planet"] == name)
 
 
 # ------------------------------------------------------------------ service
@@ -43,97 +70,115 @@ def test_health():
     assert client.get("/health").json() == {"status": "ok"}
 
 
-def test_meta_lists_options():
-    meta = client.get("/v1/meta").json()
-    assert meta["default_ayanamsa"] == "LAHIRI"
-    assert "LAHIRI" in meta["ayanamsas"]
-    assert 9 in meta["divisional_chart_factors"]
-    assert len(meta["nakshatras"]) == 27
+def test_capabilities_list_options():
+    caps = client.get("/v1/capabilities").json()
+    assert caps["defaultAyanamsa"] == "LAHIRI"
+    assert "KP_SENTHIL" in caps["ayanamsas"]
+    assert 9 in caps["divisionalChartFactors"]
+    assert caps["dashaSystems"] == ["VIMSHOTTARI"]
+    assert caps["planets"][0] == "SUN" and caps["signs"][11] == "PISCES"
+    assert len(caps["nakshatras"]) == 27
 
 
 # ------------------------------------------------------------------- charts
 
 
 def test_reference_chart():
-    chart = post("/v1/chart", CHENNAI)
+    chart = post(CHART, CHENNAI)
 
-    assert chart["input"]["utc_offset"] == 5.5
-    assert chart["ayanamsa"]["mode"] == "LAHIRI"
-    assert chart["ayanamsa"]["value"] == pytest.approx(23.814, abs=0.01)
+    assert chart["input"]["utcOffset"] == "19800s"
+    assert chart["input"]["dateTime"] == CHENNAI["dateTime"]
+    assert chart["input"]["placeName"] == "Chennai"
+    assert chart["ayanamsa"]["ayanamsa"] == "LAHIRI"
+    assert chart["ayanamsa"]["degrees"] == pytest.approx(23.814, abs=0.01)
 
     asc = chart["ascendant"]
-    assert asc["sign"] == "Capricorn"
-    assert asc["degree_in_sign"] == pytest.approx(22.446, abs=0.01)
+    assert asc["sign"] == "CAPRICORN"
+    assert asc["degreeInSign"] == pytest.approx(22.446, abs=0.01)
 
     expected = {
-        "Sun": ("Scorpio", 21.565, 11),
-        "Moon": ("Libra", 6.960, 10),
-        "Mars": ("Leo", 25.540, 8),
-        "Mercury": ("Sagittarius", 9.936, 12),
-        "Jupiter": ("Sagittarius", 25.828, 12),
-        "Venus": ("Libra", 23.717, 10),
-        "Saturn": ("Pisces", 6.807, 3),
-        "Rahu": ("Virgo", 11.701, 9),
-        "Ketu": ("Pisces", 11.701, 3),
+        "SUN": ("SCORPIO", 21.565, 11),
+        "MOON": ("LIBRA", 6.960, 10),
+        "MARS": ("LEO", 25.540, 8),
+        "MERCURY": ("SAGITTARIUS", 9.936, 12),
+        "JUPITER": ("SAGITTARIUS", 25.828, 12),
+        "VENUS": ("LIBRA", 23.717, 10),
+        "SATURN": ("PISCES", 6.807, 3),
+        "RAHU": ("VIRGO", 11.701, 9),
+        "KETU": ("PISCES", 11.701, 3),
     }
-    assert [p["name"] for p in chart["planets"]] == list(expected)
+    assert [p["planet"] for p in chart["planets"]] == list(expected)
     for name, (sign, degree, house) in expected.items():
         p = planet(chart, name)
         assert p["sign"] == sign, name
-        assert p["degree_in_sign"] == pytest.approx(degree, abs=0.01), name
+        assert p["degreeInSign"] == pytest.approx(degree, abs=0.01), name
         assert p["house"] == house, name
 
-    moon = planet(chart, "Moon")
-    assert (moon["nakshatra"], moon["pada"]) == ("Swati", 1)
-    assert chart["panchanga"]["tithi"] == {"number": 27, "name": "Dwadashi", "paksha": "Krishna"}
+    moon = planet(chart, "MOON")
+    assert (moon["nakshatra"], moon["pada"]) == ("SWATI", 1)
+    assert chart["panchanga"]["tithi"] == {"number": 27, "paksha": "KRISHNA", "day": "DWADASHI"}
+    assert chart["panchanga"]["moonNakshatra"] == "SWATI"
 
 
 def test_navamsa():
-    chart = post("/v1/chart", {**CHENNAI, "divisional_charts": [9]})
-    d9 = {row["body"]: row["sign"] for row in chart["divisional_charts"]["D9"]}
-    assert d9["Ascendant"] == "Cancer"
-    assert d9["Sun"] == "Capricorn"
-    assert d9["Moon"] == "Sagittarius"
+    chart = post(CHART, {**CHENNAI, "divisionalChartFactors": [9]})
+    [d9] = chart["divisionalCharts"]
+    assert d9["factor"] == 9
+    assert d9["ascendant"]["sign"] == "CANCER"
+    signs = {p["planet"]: p["sign"] for p in d9["planets"]}
+    assert signs["SUN"] == "CAPRICORN"
+    assert signs["MOON"] == "SAGITTARIUS"
+
+
+def test_divisional_charts_default_sorted_and_deduplicated():
+    assert [d["factor"] for d in post(CHART, CHENNAI)["divisionalCharts"]] == [1, 9]
+    chart = post(CHART, {**CHENNAI, "divisionalChartFactors": [10, 1, 10]})
+    assert [d["factor"] for d in chart["divisionalCharts"]] == [1, 10]
+
+
+def test_unspecified_ayanamsa_means_default():
+    chart = post(CHART, {**CHENNAI, "ayanamsa": "AYANAMSA_UNSPECIFIED"})
+    assert chart["ayanamsa"]["ayanamsa"] == "LAHIRI"
 
 
 def test_nakshatra_boundaries_are_consistent():
-    chart = post("/v1/chart", CHENNAI)
+    chart = post(CHART, CHENNAI)
     for p in chart["planets"]:
         span = 360 / 27
-        assert p["nakshatra_index"] == int(p["longitude"] // span)
+        assert p["nakshatraIndex"] == int(p["siderealLongitude"] // span)
+        assert p["signIndex"] * 30 + p["degreeInSign"] == pytest.approx(p["siderealLongitude"])
         assert 1 <= p["pada"] <= 4
 
 
 def test_fixed_offset_matches_iana_zone():
-    by_zone = post("/v1/chart", CHENNAI)
-    by_offset = post("/v1/chart", {**{k: v for k, v in CHENNAI.items() if k != "timezone"}, "utc_offset": 5.5})
+    by_zone = post(CHART, CHENNAI)
+    by_offset = post(CHART, moment(1996, 12, 7, 10, 34, utc_offset="19800s"))
     assert by_zone["planets"] == by_offset["planets"]
+    assert by_offset["input"]["utcOffset"] == "19800s"
 
 
 def test_historical_india_offset_applied():
     # India used +06:30 war time in 1943.
-    chart = post("/v1/chart", {**CHENNAI, "date": "1943-06-01"})
-    assert chart["input"]["utc_offset"] == 6.5
+    chart = post(CHART, with_date_time(year=1943, month=6, day=1))
+    assert chart["input"]["utcOffset"] == "23400s"
 
 
-@pytest.mark.parametrize("mode", engine.SUPPORTED_AYANAMSAS)
+@pytest.mark.parametrize("mode", [engine.ayanamsa_enum(m) for m in engine.SUPPORTED_AYANAMSAS])
 def test_every_supported_ayanamsa_calculates(mode):
-    chart = post("/v1/chart", {**CHENNAI, "ayanamsa": mode})
-    assert chart["ayanamsa"]["mode"] == mode
-    assert 15 < chart["ayanamsa"]["value"] < 30
+    chart = post(CHART, {**CHENNAI, "ayanamsa": mode})
+    assert chart["ayanamsa"]["ayanamsa"] == mode
+    assert 15 < chart["ayanamsa"]["degrees"] < 30
 
 
 def test_transits_show_saturn_retrograde_in_august_2024():
-    body = {"date": "2024-08-01", "time": "12:00", "latitude": 28.61, "longitude": 77.21, "utc_offset": 5.5}
-    sky = post("/v1/transits", body)
-    assert planet(sky, "Saturn")["retrograde"] is True
-    assert planet(sky, "Saturn")["sign"] == "Aquarius"
+    sky = post(TRANSITS, moment(2024, 8, 1, 12, 0, **DELHI_2024))
+    assert planet(sky, "SATURN")["retrograde"] is True
+    assert planet(sky, "SATURN")["sign"] == "AQUARIUS"
 
 
 def test_combustion_near_conjunction():
     # Mercury was within a degree of the Sun around 30 Sep 2024.
-    body = {"date": "2024-09-30", "time": "12:00", "latitude": 28.61, "longitude": 77.21, "utc_offset": 5.5}
-    assert planet(post("/v1/transits", body), "Mercury")["combust"] is True
+    assert planet(post(TRANSITS, moment(2024, 9, 30, 12, 0, **DELHI_2024)), "MERCURY")["combust"] is True
 
 
 @pytest.mark.skipif(not engine.HAS_EPHEMERIS_FILES, reason="needs Swiss Ephemeris files")
@@ -151,9 +196,9 @@ def test_new_threads_use_ephemeris_files():
         query = engine.Query(
             date=dt.date(1996, 12, 7),
             time=dt.time(10, 34),
-            latitude=CHENNAI["latitude"],
-            longitude=CHENNAI["longitude"],
-            timezone=CHENNAI["timezone"],
+            latitude=13.0878,
+            longitude=80.2785,
+            timezone="Asia/Kolkata",
             ayanamsa="TRUE_PUSHYA",
         )
         result["chart"] = engine.chart(query)
@@ -162,15 +207,15 @@ def test_new_threads_use_ephemeris_files():
     thread.start()
     thread.join()
     assert result["flags"] & swe.FLG_SWIEPH and not result["flags"] & swe.FLG_MOSEPH
-    assert result["chart"]["ascendant"]["sign"] == "Capricorn"
+    assert result["chart"]["ascendant"]["sign"] == "CAPRICORN"
 
 
 def test_parallel_requests_with_different_ayanamsas_do_not_interfere():
     modes = ["LAHIRI", "KP", "RAMAN", "FAGAN", "YUKTESHWAR"] * 8
-    serial = {m: planet(post("/v1/chart", {**CHENNAI, "ayanamsa": m}), "Sun")["longitude"] for m in set(modes)}
+    serial = {m: planet(post(CHART, {**CHENNAI, "ayanamsa": m}), "SUN")["siderealLongitude"] for m in set(modes)}
 
     def sun(mode):
-        return mode, planet(post("/v1/chart", {**CHENNAI, "ayanamsa": mode}), "Sun")["longitude"]
+        return mode, planet(post(CHART, {**CHENNAI, "ayanamsa": mode}), "SUN")["siderealLongitude"]
 
     with ThreadPoolExecutor(max_workers=10) as pool:
         for mode, value in pool.map(sun, modes):
@@ -179,81 +224,133 @@ def test_parallel_requests_with_different_ayanamsas_do_not_interfere():
 
 # -------------------------------------------------------------------- dasha
 
+VIMSHOTTARI = {**CHENNAI, "system": "VIMSHOTTARI"}
+
 
 def test_vimshottari_maha_dashas_span_120_years():
-    dasha = post("/v1/dasha/vimshottari", {**CHENNAI, "levels": 1})
+    dasha = post(DASHAS, {**VIMSHOTTARI, "levels": 1})
+    assert dasha["system"] == "VIMSHOTTARI"
     lords = [p["lords"][0] for p in dasha["periods"]]
-    assert lords == ["Rahu", "Jupiter", "Saturn", "Mercury", "Ketu", "Venus", "Sun", "Moon", "Mars"]
-    assert sum(p["duration_years"] for p in dasha["periods"]) == pytest.approx(120)
-    assert dasha["balance_at_birth"] == {"years": 17, "months": 7, "days": 7}
+    assert lords == ["RAHU", "JUPITER", "SATURN", "MERCURY", "KETU", "VENUS", "SUN", "MOON", "MARS"]
+    assert sum(p["durationYears"] for p in dasha["periods"]) == pytest.approx(120)
+    assert dasha["balanceAtBirth"] == {"years": 17, "months": 7, "days": 7}
     for earlier, later in zip(dasha["periods"], dasha["periods"][1:]):
-        assert earlier["end"] == later["start"]
+        assert earlier["endTime"] == later["startTime"]
+    assert dasha["activePeriods"] == []
+
+
+def test_period_times_are_utc():
+    # The same instant as local India time and as UTC must give identical timestamps.
+    by_zone = post(DASHAS, {**VIMSHOTTARI, "levels": 1})["periods"]
+    as_utc = {**VIMSHOTTARI, **moment(1996, 12, 7, 5, 4, utc_offset="0s"), "levels": 1}
+    assert post(DASHAS, as_utc)["periods"] == by_zone
+    assert all(p["startTime"].endswith("Z") for p in by_zone)
+
+
+@pytest.mark.skipif(not engine.HAS_EPHEMERIS_FILES, reason="exact times need Swiss Ephemeris files")
+def test_period_start_time_value():
+    # PyJHora's local start 1996-07-15 12:22:03 IST is 06:52:03 UTC.
+    assert post(DASHAS, {**VIMSHOTTARI, "levels": 1})["periods"][0]["startTime"] == "1996-07-15T06:52:03Z"
 
 
 def test_vimshottari_levels():
-    assert len(post("/v1/dasha/vimshottari", {**CHENNAI, "levels": 2})["periods"]) == 81
-    assert len(post("/v1/dasha/vimshottari", {**CHENNAI, "levels": 3})["periods"]) == 729
+    assert len(post(DASHAS, {**VIMSHOTTARI, "levels": 2})["periods"]) == 81
+    assert len(post(DASHAS, {**VIMSHOTTARI, "levels": 3})["periods"]) == 729
+    assert len(post(DASHAS, VIMSHOTTARI)["periods"]) == 81  # default
 
 
-def test_running_dasha_contains_the_date():
-    dasha = post("/v1/dasha/vimshottari", {**CHENNAI, "levels": 3, "on_date": "2026-12-14"})
-    running = dasha["running"]
-    assert [len(p["lords"]) for p in running] == [1, 2, 3]
-    assert running[0]["lords"] == ["Jupiter"]
-    for period in running:
-        assert period["start"] <= "2026-12-14T12:00:00" <= period["end"]
+def test_active_periods_contain_the_date_and_match_the_timeline():
+    dasha = post(DASHAS, {**VIMSHOTTARI, "levels": 3, "referenceDate": {"year": 2026, "month": 12, "day": 14}})
+    active = dasha["activePeriods"]
+    assert [p["lords"] for p in active] == [["JUPITER"], ["JUPITER", "MOON"], ["JUPITER", "MOON", "VENUS"]]
+    assert [p["durationYears"] for p in active] == pytest.approx([16, 16 * 10 / 120, 16 * 10 * 20 / 14400])
+    for period in active:
+        assert period["startTime"] <= "2026-12-14T06:30:00Z" <= period["endTime"]
+    timeline = {tuple(p["lords"]): p for p in dasha["periods"]}
+    assert active[2] == timeline[("JUPITER", "MOON", "VENUS")]
 
 
 # --------------------------------------------------------------- validation
 
 
 @pytest.mark.parametrize(
-    "change",
+    "body",
     [
-        {"timezone": None},  # neither timezone nor offset
-        {"utc_offset": 5.5},  # both
-        {"latitude": 91},
-        {"divisional_charts": [13]},
-        {"ayanamsa": "NOT_A_MODE"},
-        {"time": "25:00"},
-        {"date": "07-12-1996"},
-        {"levels": 2, "divisional_charts": "D9"},
+        {**CHENNAI, "location": {"latitude": 91, "longitude": 0}},
+        {**CHENNAI, "divisionalChartFactors": [13]},
+        {**CHENNAI, "ayanamsa": "NOT_A_MODE"},
+        {**CHENNAI, "ayanamsa": "KP-SENTHIL"},  # PyJHora's spelling, not the API enum
+        {**CHENNAI, "unknownField": 1},
+        with_date_time(hours=25),
+        with_date_time(month=13),
+        with_date_time(utcOffset="5.5"),
+        {"location": CHENNAI["location"]},
     ],
 )
-def test_invalid_input_is_rejected(change):
-    body = {**CHENNAI, **change}
-    body = {k: v for k, v in body.items() if v is not None}
-    response = client.post("/v1/chart", json=body)
-    assert response.status_code == 400
-    assert response.headers["content-type"] == "application/problem+json"
-    assert response.json()["status"] == 400
+def test_schema_violations_are_invalid_argument(body):
+    err = error(CHART, body)
+    assert err["status"] == "INVALID_ARGUMENT"
+    assert err["details"][0]["reason"] == "INVALID_REQUEST"
 
 
-def test_unknown_timezone_is_rejected():
-    response = client.post("/v1/chart", json={**CHENNAI, "timezone": "Mars/Olympus"})
-    assert response.status_code == 400
-    assert "Unknown time zone" in response.json()["detail"]
+@pytest.mark.parametrize(
+    "path, body, expected",
+    [
+        (CHART, with_date_time(timeZone={"id": "Mars/Olympus"}), "TIME_ZONE_UNKNOWN"),
+        (CHART, with_date_time(utcOffset="19800s"), "TIME_ZONE_CONFLICT"),
+        (CHART, moment(1996, 12, 7, 10, 34), "TIME_ZONE_MISSING"),
+        (CHART, moment(1996, 12, 7, 10, 34, utc_offset="54000s"), "UTC_OFFSET_OUT_OF_RANGE"),
+        (CHART, with_date_time(month=2, day=30), "INVALID_DATE_TIME"),
+        (DASHAS, {**VIMSHOTTARI, "referenceDate": {"year": 2026, "month": 2, "day": 30}}, "INVALID_DATE_TIME"),
+        (DASHAS, {**CHENNAI, "system": "DASHA_SYSTEM_UNSPECIFIED"}, "DASHA_SYSTEM_MISSING"),
+        (DASHAS, CHENNAI, "INVALID_REQUEST"),  # system is required
+    ],
+)
+def test_semantic_errors_have_reasons(path, body, expected):
+    err = error(path, body)
+    assert err["status"] == "INVALID_ARGUMENT"
+    assert err["details"][0]["reason"] == expected
+    assert err["details"][0]["domain"] == "pyjhora-api.vedic-cloud.github.io"
 
 
-def test_impossible_date_is_rejected():
-    response = client.post("/v1/chart", json={**CHENNAI, "date": "2023-02-30"})
-    assert response.status_code == 400
+def test_unknown_time_zone_reports_it():
+    err = error(CHART, with_date_time(timeZone={"id": "Mars/Olympus"}))
+    assert err["message"] == "Unknown time zone: 'Mars/Olympus'"
+    assert err["details"][0]["metadata"] == {"timeZone": "Mars/Olympus"}
+
+
+@pytest.mark.skipif(engine.HAS_EPHEMERIS_FILES, reason="TRUE_* ayanamsas are available with ephemeris files")
+def test_true_ayanamsa_unavailable_without_files():
+    assert reason(CHART, {**CHENNAI, "ayanamsa": "TRUE_PUSHYA"}) == "AYANAMSA_UNAVAILABLE"
+
+
+def test_framework_errors_use_google_format():
+    missing = client.get("/v1/nowhere")
+    assert missing.status_code == 404
+    assert missing.json()["error"]["status"] == "NOT_FOUND"
+    wrong_method = client.get(CHART)
+    assert wrong_method.status_code == 405
+    assert wrong_method.headers["allow"] == "POST"
+    assert wrong_method.json()["error"]["details"][0]["reason"] == "METHOD_NOT_ALLOWED"
+    not_json = client.post(CHART, content=b"x", headers={"Content-Type": "text/plain"})
+    assert not_json.status_code == 415
+    assert not_json.json()["error"]["details"][0]["reason"] == "UNSUPPORTED_MEDIA_TYPE"
+
+
+def test_percent_encoded_colon_is_accepted():
+    response = client.post("/v1/charts%3Acalculate", json=CHENNAI)
+    assert response.status_code == 200
 
 
 def test_docs_and_spec_are_served():
     assert client.get("/docs/").status_code == 200
     spec = client.get("/openapi.json").json()
     assert spec["info"]["version"] == engine.API_VERSION
-    assert "/v1/chart" in spec["paths"]
+    assert {"/v1/charts:calculate", "/v1/transits:calculate", "/v1/dashas:calculate"} <= set(spec["paths"])
 
 
 def test_body_that_is_not_utf8_is_rejected():
     # Found by the contract tests: Connexion raised a 500 for undecodable bodies.
-    response = client.post("/v1/chart", content=b"\xff", headers={"Content-Type": "application/json"})
+    response = client.post(CHART, content=b"\xff", headers={"Content-Type": "application/json"})
     assert response.status_code == 400
-
-
-def test_empty_on_date_is_rejected():
-    # Found by the contract tests: "" used to be treated as "no date".
-    response = client.post("/v1/dasha/vimshottari", json={**CHENNAI, "on_date": ""})
-    assert response.status_code == 400
+    assert response.json()["error"]["status"] == "INVALID_ARGUMENT"

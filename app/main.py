@@ -6,29 +6,15 @@ import os
 import re
 
 import connexion
-from connexion.lifecycle import ConnexionRequest, ConnexionResponse
 from connexion.options import SwaggerUIOptions
-from connexion.problem import problem
 from connexion.resolver import Resolver
 
-from . import engine, handlers
+from . import engine, errors, handlers
 
 
 def _handler_for(operation_id: str):
     """Map an operationId such as `calculateChart` to handlers.calculate_chart."""
     return getattr(handlers, re.sub(r"(?<!^)(?=[A-Z])", "_", operation_id).lower())
-
-
-async def _bad_request(_: ConnexionRequest, exc: Exception) -> ConnexionResponse:
-    return problem(status=400, title="Bad Request", detail=str(exc))
-
-
-async def _undecodable_body(_: ConnexionRequest, __: Exception) -> ConnexionResponse:
-    return problem(status=400, title="Bad Request", detail="Request body is not valid UTF-8 JSON")
-
-
-async def _unprocessable(_: ConnexionRequest, exc: Exception) -> ConnexionResponse:
-    return problem(status=422, title="Unprocessable Content", detail=str(exc))
 
 
 def create_app(validate_responses: bool | None = None) -> connexion.AsyncApp:
@@ -44,10 +30,7 @@ def create_app(validate_responses: bool | None = None) -> connexion.AsyncApp:
         strict_validation=True,
         swagger_ui_options=SwaggerUIOptions(swagger_ui_path="/docs"),
     )
-    app.add_error_handler(engine.InputError, _bad_request)
-    # Connexion does not catch request bodies that are not valid UTF-8.
-    app.add_error_handler(UnicodeDecodeError, _undecodable_body)
-    app.add_error_handler(engine.EngineError, _unprocessable)
+    errors.register(app)
     return app
 
 

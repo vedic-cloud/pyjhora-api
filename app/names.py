@@ -78,3 +78,13 @@ TITHIS = [
     "Trayodashi",
     "Chaturdashi",
 ]
+
+
+def enum_value(name: str) -> str:
+    """API enum spelling of a display name: `Purva Phalguni` -> `PURVA_PHALGUNI`."""
+    return name.upper().replace(" ", "_").replace("-", "_")
+
+
+PLANET_ENUMS = [enum_value(n) for n in PLANETS]
+SIGN_ENUMS = [enum_value(n) for n in SIGNS]
+NAKSHATRA_ENUMS = [enum_value(n) for n in NAKSHATRAS]
