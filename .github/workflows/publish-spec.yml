@@ -1,13 +1,18 @@
 name: Publish API spec
 
 # Publishes the OpenAPI spec so consumers can generate their own clients:
-# - GitHub Pages: docs + spec at stable URLs
+# - GitHub Pages (served from the gh-pages branch): docs + spec at stable URLs
 #     /openapi.yaml, /openapi.json          latest release (main until the first release)
 #     /v/<version>/openapi.{yaml,json}      every release, immutable
 #     /main/openapi.{yaml,json}             current main branch
 # - GitHub Releases: openapi.yaml/json attached to each vX.Y.Z tag.
 #
 # Release: bump info.version in spec/openapi.yaml, merge, then tag vX.Y.Z on main.
+#
+# The site is rebuilt from scratch on every run (main + every release tag) and force-pushed
+# as a single commit to gh-pages. A branch is used rather than actions/deploy-pages because
+# Pages ignores a second deploy of the same commit, which is exactly what a tag of an
+# already-deployed main commit is.
 
 on:
   push:
@@ -28,6 +33,8 @@ env:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # push to gh-pages
     steps:
       - uses: actions/checkout@v5
         with:
@@ -55,22 +62,17 @@ jobs:
       - name: Build site
         run: sh scripts/build-site.sh site
 
-      - uses: actions/upload-pages-artifact@v4
-        with:
-          path: site
-
-  pages:
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
-    steps:
-      - id: deploy
-        uses: actions/deploy-pages@v4
+      - name: Publish to gh-pages branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd site
+          git init -q -b gh-pages
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Publish API docs and spec from $GITHUB_REF_NAME (${GITHUB_SHA::7})"
+          git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" gh-pages
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
