@@ -39,7 +39,7 @@ Use any OpenAPI 3.0 generator, and pin a release URL so your client doesn't chan
 ```sh
 npx @openapitools/openapi-generator-cli generate \
   -g python \
-  -i https://vedic-cloud.github.io/pyjhora-api/v/0.3.0/openapi.yaml \
+  -i https://vedic-cloud.github.io/pyjhora-api/v/0.3.1/openapi.yaml \
   -o pyjhora-client
 # or -g typescript-fetch, go, java, csharp, kotlin, rust, ...
 ```

@@ -2,7 +2,7 @@ openapi: 3.0.3
 
 info:
   title: PyJHora API
-  version: 0.3.0
+  version: 0.3.1
   description: |
     A JSON API that calculates **Vedic astrology** charts: where the Sun, Moon and planets were in the
     sky at a given moment and place, and the timeline of planetary periods that Vedic astrology uses
