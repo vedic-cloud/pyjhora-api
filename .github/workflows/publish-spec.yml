@@ -1,0 +1,110 @@
+name: Publish API spec
+
+# Publishes the OpenAPI spec so consumers can generate their own clients:
+# - GitHub Pages: docs + spec at stable URLs
+#     /openapi.yaml, /openapi.json          latest release (main until the first release)
+#     /v/<version>/openapi.{yaml,json}      every release, immutable
+#     /main/openapi.{yaml,json}             current main branch
+# - GitHub Releases: openapi.yaml/json attached to each vX.Y.Z tag.
+#
+# Release: bump info.version in spec/openapi.yaml, merge, then tag vX.Y.Z on main.
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-spec
+  cancel-in-progress: false
+
+env:
+  REDOCLY: npx --yes @redocly/cli@2.96.0
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # tags and history: every release's spec is rebuilt
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+
+      - name: Install PyYAML
+        run: pip install PyYAML==6.0.4
+
+      - name: Lint spec
+        run: $REDOCLY lint
+
+      - name: Check tag matches spec version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          spec=$(python3 -c "import yaml; print(yaml.safe_load(open('spec/openapi.yaml'))['info']['version'])")
+          if [ "v$spec" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match info.version $spec in spec/openapi.yaml"
+            exit 1
+          fi
+
+      - name: Build site
+        run: sh scripts/build-site.sh site
+
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+
+  pages:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+
+      - name: Bundle spec
+        run: |
+          mkdir -p dist
+          $REDOCLY bundle spec/openapi.yaml -o dist/openapi.yaml
+          $REDOCLY bundle spec/openapi.yaml -o dist/openapi.json
+
+      - name: Create GitHub release with the spec attached
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pages="https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}"
+          version="${GITHUB_REF_NAME#v}"
+          notes="OpenAPI spec for PyJHora API $version.
+
+          - Docs: $pages/v/$version/
+          - Spec: $pages/v/$version/openapi.yaml (also attached below)
+
+          Generate a client, e.g.:
+          \`\`\`
+          npx @openapitools/openapi-generator-cli generate -g python -i $pages/v/$version/openapi.yaml -o pyjhora-client
+          \`\`\`"
+          gh release create "$GITHUB_REF_NAME" dist/openapi.yaml dist/openapi.json \
+            --title "$GITHUB_REF_NAME" --notes "$notes" --verify-tag

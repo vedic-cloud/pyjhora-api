@@ -1,9 +1,11 @@
 # Runtime dependencies. PyJHora itself is installed separately with --no-deps
 # (see requirements-pyjhora.txt) because its declared dependencies include the
 # PyQt6 desktop GUI, which a server does not need.
-fastapi==0.168.1
+
+# HTTP layer: Connexion routes and validates requests from spec/openapi.yaml.
+connexion[uvicorn,swagger-ui]==3.4.0
 uvicorn[standard]==0.57.0
-pydantic==2.14.4
+PyYAML==6.0.4
 tzdata==2026.6
 
 # PyJHora runtime imports

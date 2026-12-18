@@ -32,6 +32,7 @@ ENV PATH="/opt/venv/bin:$PATH" \
     WORKERS=2
 
 WORKDIR /srv
+COPY spec ./spec
 COPY app ./app
 
 USER app

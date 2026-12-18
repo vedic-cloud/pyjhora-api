@@ -4,17 +4,17 @@ The reference chart (Chennai, 1996-12-07 10:34 IST) is PyJHora's own
 documented example; its ascendant is Capricorn.
 """
 
+import datetime as dt
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
-from fastapi.testclient import TestClient
 
 from app import engine
-from app.main import app
-from app.models import ChartRequest as _ChartRequest
+from app.main import create_app
 
-client = TestClient(app)
+# Response validation on: every test also checks responses against spec/openapi.yaml.
+client = create_app(validate_responses=True).test_client()
 
 CHENNAI = {
     "date": "1996-12-07",
@@ -148,7 +148,15 @@ def test_new_threads_use_ephemeris_files():
     def work():
         with engine._calculating():
             result["flags"] = swe.calc_ut(2450424.7, 1, swe.FLG_SWIEPH)[1]
-        result["chart"] = engine.chart(_ChartRequest(**CHENNAI, ayanamsa="TRUE_PUSHYA"))
+        query = engine.Query(
+            date=dt.date(1996, 12, 7),
+            time=dt.time(10, 34),
+            latitude=CHENNAI["latitude"],
+            longitude=CHENNAI["longitude"],
+            timezone=CHENNAI["timezone"],
+            ayanamsa="TRUE_PUSHYA",
+        )
+        result["chart"] = engine.chart(query)
 
     thread = threading.Thread(target=work)
     thread.start()
@@ -208,15 +216,44 @@ def test_running_dasha_contains_the_date():
         {"divisional_charts": [13]},
         {"ayanamsa": "NOT_A_MODE"},
         {"time": "25:00"},
+        {"date": "07-12-1996"},
+        {"levels": 2, "divisional_charts": "D9"},
     ],
 )
 def test_invalid_input_is_rejected(change):
     body = {**CHENNAI, **change}
     body = {k: v for k, v in body.items() if v is not None}
-    assert client.post("/v1/chart", json=body).status_code == 422
+    response = client.post("/v1/chart", json=body)
+    assert response.status_code == 400
+    assert response.headers["content-type"] == "application/problem+json"
+    assert response.json()["status"] == 400
 
 
 def test_unknown_timezone_is_rejected():
     response = client.post("/v1/chart", json={**CHENNAI, "timezone": "Mars/Olympus"})
-    assert response.status_code == 422
+    assert response.status_code == 400
     assert "Unknown time zone" in response.json()["detail"]
+
+
+def test_impossible_date_is_rejected():
+    response = client.post("/v1/chart", json={**CHENNAI, "date": "2023-02-30"})
+    assert response.status_code == 400
+
+
+def test_docs_and_spec_are_served():
+    assert client.get("/docs/").status_code == 200
+    spec = client.get("/openapi.json").json()
+    assert spec["info"]["version"] == engine.API_VERSION
+    assert "/v1/chart" in spec["paths"]
+
+
+def test_body_that_is_not_utf8_is_rejected():
+    # Found by the contract tests: Connexion raised a 500 for undecodable bodies.
+    response = client.post("/v1/chart", content=b"\xff", headers={"Content-Type": "application/json"})
+    assert response.status_code == 400
+
+
+def test_empty_on_date_is_rejected():
+    # Found by the contract tests: "" used to be treated as "no date".
+    response = client.post("/v1/dasha/vimshottari", json={**CHENNAI, "on_date": ""})
+    assert response.status_code == 400

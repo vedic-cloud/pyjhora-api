@@ -1,76 +1,54 @@
-"""HTTP API over PyJHora."""
+"""HTTP API over PyJHora, driven by spec/openapi.yaml (Connexion)."""
 
 from __future__ import annotations
 
-from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+import os
+import re
 
-from . import engine, names
-from .models import (
-    ChartRequest,
-    ChartResponse,
-    DashaRequest,
-    DashaResponse,
-    Meta,
-    TransitRequest,
-    TransitResponse,
-)
+import connexion
+from connexion.lifecycle import ConnexionRequest, ConnexionResponse
+from connexion.options import SwaggerUIOptions
+from connexion.problem import problem
+from connexion.resolver import Resolver
 
-app = FastAPI(
-    title="PyJHora API",
-    version=engine.API_VERSION,
-    summary="Vedic astrology calculations over HTTP, powered by PyJHora.",
-    description=(
-        "Stateless JSON API for sidereal charts, divisional charts, transits and Vimshottari dasha. "
-        "Calculations by [PyJHora](https://github.com/naturalstupid/PyJHora) and the Swiss Ephemeris. "
-        f"Licensed AGPL-3.0-or-later; source code: {engine.SOURCE_URL}"
-    ),
-    license_info={"name": "AGPL-3.0-or-later", "url": "https://www.gnu.org/licenses/agpl-3.0.html"},
-)
+from . import engine, handlers
 
 
-@app.exception_handler(engine.TimezoneError)
-async def _timezone_error(_: Request, exc: engine.TimezoneError) -> JSONResponse:
-    return JSONResponse(status_code=422, content={"detail": str(exc)})
+def _handler_for(operation_id: str):
+    """Map an operationId such as `calculateChart` to handlers.calculate_chart."""
+    return getattr(handlers, re.sub(r"(?<!^)(?=[A-Z])", "_", operation_id).lower())
 
 
-@app.exception_handler(engine.EngineError)
-async def _engine_error(_: Request, exc: engine.EngineError) -> JSONResponse:
-    return JSONResponse(status_code=422, content={"detail": str(exc)})
+async def _bad_request(_: ConnexionRequest, exc: Exception) -> ConnexionResponse:
+    return problem(status=400, title="Bad Request", detail=str(exc))
 
 
-@app.get("/health", tags=["service"])
-def health() -> dict:
-    return {"status": "ok"}
+async def _undecodable_body(_: ConnexionRequest, __: Exception) -> ConnexionResponse:
+    return problem(status=400, title="Bad Request", detail="Request body is not valid UTF-8 JSON")
 
 
-@app.get("/v1/meta", response_model=Meta, tags=["service"])
-def meta() -> dict:
-    """Supported options and the name lists used in responses."""
-    return {
-        "engine": engine.engine_info(),
-        "ayanamsas": engine.SUPPORTED_AYANAMSAS,
-        "default_ayanamsa": engine.DEFAULT_AYANAMSA,
-        "divisional_chart_factors": engine.DIVISIONAL_FACTORS,
-        "planets": names.PLANETS,
-        "signs": names.SIGNS,
-        "nakshatras": names.NAKSHATRAS,
-    }
+async def _unprocessable(_: ConnexionRequest, exc: Exception) -> ConnexionResponse:
+    return problem(status=422, title="Unprocessable Content", detail=str(exc))
 
 
-@app.post("/v1/chart", response_model=ChartResponse, tags=["charts"])
-def chart(req: ChartRequest) -> dict:
-    """Birth chart: ascendant, planets, requested divisional charts and basic panchanga."""
-    return engine.chart(req)
+def create_app(validate_responses: bool | None = None) -> connexion.AsyncApp:
+    """Build the ASGI app. Response validation is on in tests, off by default in production."""
+    if validate_responses is None:
+        validate_responses = os.environ.get("VALIDATE_RESPONSES", "").lower() in {"1", "true", "yes"}
+
+    app = connexion.AsyncApp(__name__, specification_dir=engine.SPEC_PATH.parent)
+    app.add_api(
+        engine.SPEC_PATH.name,
+        resolver=Resolver(function_resolver=_handler_for),
+        validate_responses=validate_responses,
+        strict_validation=True,
+        swagger_ui_options=SwaggerUIOptions(swagger_ui_path="/docs"),
+    )
+    app.add_error_handler(engine.InputError, _bad_request)
+    # Connexion does not catch request bodies that are not valid UTF-8.
+    app.add_error_handler(UnicodeDecodeError, _undecodable_body)
+    app.add_error_handler(engine.EngineError, _unprocessable)
+    return app
 
 
-@app.post("/v1/transits", response_model=TransitResponse, tags=["charts"])
-def transits(req: TransitRequest) -> dict:
-    """Sidereal planet positions and ascendant at any moment and place."""
-    return engine.transits(req)
-
-
-@app.post("/v1/dasha/vimshottari", response_model=DashaResponse, tags=["dasha"])
-def vimshottari(req: DashaRequest) -> dict:
-    """Vimshottari dasha periods from birth, optionally with the periods running on a date."""
-    return engine.vimshottari(req)
+app = create_app()

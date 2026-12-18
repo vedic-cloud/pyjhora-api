@@ -1,0 +1,19 @@
+# Redocly CLI configuration: spec linting and docs build.
+apis:
+  pyjhora:
+    root: spec/openapi.yaml
+
+extends:
+  - recommended
+
+rules:
+  # Every operation must document its success response and be easy to generate clients from.
+  operation-operationId: error
+  operation-summary: error
+  # /health and /v1/meta take no input, so they have no client errors to document.
+  operation-4xx-response: off
+  no-invalid-media-type-examples: error
+  no-invalid-schema-examples: error
+  no-server-example.com: error
+  no-empty-servers: error
+  security-defined: error

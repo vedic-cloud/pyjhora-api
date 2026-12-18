@@ -13,6 +13,7 @@ PyJHora conventions used here:
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import datetime as dt
 import io
 import logging
@@ -23,6 +24,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import swisseph as swe
+import yaml
 
 from . import names
 
@@ -35,7 +37,9 @@ with contextlib.redirect_stdout(io.StringIO()):
 
 log = logging.getLogger(__name__)
 
-API_VERSION = "0.1.0"
+# The OpenAPI document is the source of truth for the API, including its version.
+SPEC_PATH = Path(__file__).resolve().parent.parent / "spec" / "openapi.yaml"
+API_VERSION = yaml.safe_load(SPEC_PATH.read_text())["info"]["version"]
 PYJHORA_VERSION = version("PyJHora")
 
 # AGPL-3.0 section 13: users interacting over a network must be offered the
@@ -83,8 +87,29 @@ class EngineError(Exception):
     """A request PyJHora could not calculate."""
 
 
-class TimezoneError(ValueError):
+class InputError(ValueError):
+    """A request that is well-formed but asks for something invalid."""
+
+
+class TimezoneError(InputError):
     """An unknown IANA time zone name."""
+
+
+@dataclasses.dataclass(frozen=True)
+class Query:
+    """A validated calculation request. Built by the HTTP layer from the request body."""
+
+    date: dt.date
+    time: dt.time
+    latitude: float
+    longitude: float
+    timezone: str | None = None
+    utc_offset: float | None = None
+    place_name: str = ""
+    ayanamsa: str = "LAHIRI"
+    divisional_charts: tuple[int, ...] = (1, 9)
+    levels: int = 2
+    on_date: dt.date | None = None
 
 
 def engine_info() -> dict:
@@ -159,8 +184,8 @@ class _Context:
         self.jd = utils.julian_day_number((date.year, date.month, date.day), (time.hour, time.minute, time.second))
         self.ayanamsa = ayanamsa
         self.resolved = {
-            "date": date,
-            "time": time.replace(tzinfo=None),
+            "date": date.isoformat(),
+            "time": time.replace(tzinfo=None).isoformat(timespec="seconds"),
             "latitude": latitude,
             "longitude": longitude,
             "utc_offset": offset,
@@ -169,7 +194,7 @@ class _Context:
         }
 
 
-def _context(req) -> _Context:
+def _context(req: Query) -> _Context:
     offset = resolve_utc_offset(req.date, req.time, req.timezone, req.utc_offset)
     return _Context(req.date, req.time, req.latitude, req.longitude, offset, req.place_name, req.ayanamsa)
 
@@ -218,7 +243,7 @@ def _calculating():
         try:
             _ensure_thread_ephemeris()
             yield
-        except (TimezoneError, EngineError):
+        except (InputError, EngineError):
             raise
         except Exception as exc:  # PyJHora raises assorted errors on out-of-range input
             raise EngineError(f"Calculation failed: {exc}") from exc
@@ -227,7 +252,7 @@ def _calculating():
 # ---------------------------------------------------------------- public API
 
 
-def chart(req) -> dict:
+def chart(req: Query) -> dict:
     ctx = _context(req)
     with _calculating():
         ayanamsa = _set_ayanamsa(ctx)
@@ -253,7 +278,7 @@ def chart(req) -> dict:
     }
 
 
-def transits(req) -> dict:
+def transits(req: Query) -> dict:
     ctx = _context(req)
     with _calculating():
         ayanamsa = _set_ayanamsa(ctx)
@@ -267,7 +292,7 @@ def transits(req) -> dict:
     }
 
 
-def vimshottari(req) -> dict:
+def vimshottari(req: Query) -> dict:
     ctx = _context(req)
     depth = const.MAHA_DHASA_DEPTH(req.levels)
     dob = (req.date.year, req.date.month, req.date.day)
@@ -292,13 +317,23 @@ def vimshottari(req) -> dict:
             end = begin + dt.timedelta(days=float(duration) * vimsottari.year_duration)
             end = end.replace(microsecond=0)
         periods.append(
-            {"lords": _lords(lords), "start": begin, "end": end, "duration_years": round(float(duration), 6)}
+            {
+                "lords": _lords(lords),
+                "start": begin.isoformat(),
+                "end": end.isoformat(),
+                "duration_years": round(float(duration), 6),
+            }
         )
 
     running = None
     if running_rows is not None:
         running = [
-            {"lords": _lords(lords), "start": _tuple_to_datetime(start), "end": _tuple_to_datetime(end)}
+            {
+                "lords": _lords(lords),
+                "start": _tuple_to_datetime(start).isoformat(),
+                "end": _tuple_to_datetime(end).isoformat(),
+                "duration_years": None,
+            }
             for lords, start, end in running_rows[: req.levels]
         ]
 
@@ -308,6 +343,7 @@ def vimshottari(req) -> dict:
         "ayanamsa": ayanamsa,
         "balance_at_birth": {"years": int(years), "months": int(months), "days": int(days)},
         "periods": periods,
+        "system": "vimshottari",
         "running": running,
         "engine": engine_info(),
     }

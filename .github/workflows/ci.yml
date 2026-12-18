@@ -9,6 +9,16 @@ permissions:
   contents: read
 
 jobs:
+  spec:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+      - name: Lint OpenAPI spec
+        run: npx --yes @redocly/cli@2.96.0 lint
+
   test:
     runs-on: ubuntu-latest
     steps:
@@ -39,7 +49,7 @@ jobs:
           ruff check .
           ruff format --check .
 
-      - name: Test with ephemeris files
+      - name: Test with ephemeris files (unit + Schemathesis contract tests)
         run: pytest -q
 
       - name: Test Moshier fallback
@@ -63,4 +73,6 @@ jobs:
             -H 'Content-Type: application/json' \
             -d '{"date":"1996-12-07","time":"10:34","latitude":13.0878,"longitude":80.2785,"timezone":"Asia/Kolkata","ayanamsa":"TRUE_PUSHYA"}' \
             | python3 -c "import json,sys; c=json.load(sys.stdin); assert c['ascendant']['sign']=='Capricorn', c; assert c['engine']['ephemeris']=='swiss-ephemeris-files'; print('ok')"
+          curl -fs localhost:8000/openapi.json | python3 -c "import json,sys; assert '/v1/chart' in json.load(sys.stdin)['paths']"
+          curl -fs -o /dev/null localhost:8000/docs/
           docker logs api

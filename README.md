@@ -11,6 +11,45 @@ Send a date, time and place; get back JSON with the ascendant, planets, division
 - **Correct time zones**: pass an IANA zone such as `Asia/Kolkata`, and historical offsets
   (e.g. India's +06:30 war time in 1942–45) and daylight saving are applied automatically.
 - **Accurate**: uses Swiss Ephemeris data files when present, with tests against PyJHora's reference chart.
+- **Spec-first**: [`spec/openapi.yaml`](spec/openapi.yaml) defines the API. The server routes and validates
+  from it, and you can generate a client from it in any language.
+
+## API docs and spec
+
+| | URL |
+|---|---|
+| Docs (latest release) | <https://vedic-cloud.github.io/pyjhora-api/> |
+| Spec, latest release | <https://vedic-cloud.github.io/pyjhora-api/openapi.yaml> (also `.json`) |
+| Spec, a given release | `https://vedic-cloud.github.io/pyjhora-api/v/<version>/openapi.yaml` |
+| Spec, `main` branch | <https://vedic-cloud.github.io/pyjhora-api/main/openapi.yaml> |
+| Release list | <https://vedic-cloud.github.io/pyjhora-api/versions.json> and [GitHub Releases](https://github.com/vedic-cloud/pyjhora-api/releases) |
+
+A running server also serves its own spec at `/openapi.json` and Swagger UI at `/docs`.
+
+### Generate a client
+
+Use any OpenAPI 3.0 generator, and pin a release URL so your client doesn't change under you:
+
+```sh
+npx @openapitools/openapi-generator-cli generate \
+  -g python \
+  -i https://vedic-cloud.github.io/pyjhora-api/v/0.2.0/openapi.yaml \
+  -o pyjhora-client
+# or -g typescript-fetch, go, java, csharp, kotlin, rust, ...
+```
+
+```python
+import pyjhora_client as pc
+
+with pc.ApiClient(pc.Configuration(host="http://localhost:8000")) as api:
+    chart = pc.ChartsApi(api).calculate_chart(
+        pc.ChartRequest(date="1996-12-07", time="10:34", latitude=13.0878, longitude=80.2785, timezone="Asia/Kolkata")
+    )
+    print(chart.ascendant.sign)  # Capricorn
+```
+
+Errors are [RFC 7807](https://www.rfc-editor.org/rfc/rfc7807) `application/problem+json`:
+`400` for invalid input, `422` for valid input that can't be calculated.
 
 ## Quick start
 
@@ -33,8 +72,23 @@ python -m venv .venv
 .venv/bin/pip install --no-deps -r requirements-pyjhora.txt   # skips PyJHora's desktop GUI dependencies
 sh scripts/fetch-ephemeris.sh                                 # Swiss Ephemeris data into ./ephe
 .venv/bin/uvicorn app.main:app --reload
-.venv/bin/pytest
+.venv/bin/pytest                                              # unit + Schemathesis contract tests
 ```
+
+### Changing the API
+
+1. Edit `spec/openapi.yaml` first: paths, schemas, examples.
+2. Implement each `operationId` in `app/handlers.py` (`calculateChart` → `calculate_chart`). Connexion
+   routes requests and validates them against the spec. Tests also validate every response against it.
+3. Lint: `docker run --rm -v "$PWD":/w -w /w redocly/cli:2.96.0 lint` (or `npx @redocly/cli@2.96.0 lint`).
+4. Preview the docs site: `REDOCLY="docker run --rm -v $PWD:/w -w /w redocly/cli:2.96.0" sh scripts/build-site.sh`.
+
+### Releasing the spec
+
+Bump `info.version` in `spec/openapi.yaml` (semver; breaking changes bump the major version), merge to
+`main`, then tag that commit `v<version>` and push the tag. The *Publish API spec* workflow checks that the
+tag matches the spec, publishes the docs and versioned spec to GitHub Pages, and creates a GitHub release
+with `openapi.yaml` and `openapi.json` attached. Every push to `main` refreshes `/main/`.
 
 ## Endpoints
 
@@ -73,7 +127,7 @@ Abridged response:
   ],
   "divisional_charts": { "D1": ["..."], "D9": ["..."], "D10": ["..."] },
   "panchanga": { "tithi": { "number": 27, "name": "Dwadashi", "paksha": "Krishna" }, "moon_nakshatra": "Swati", "moon_nakshatra_pada": 1 },
-  "engine": { "api_version": "0.1.0", "pyjhora_version": "5.0.6", "ephemeris": "swiss-ephemeris-files", "source_code": "https://github.com/vedic-cloud/pyjhora-api" }
+  "engine": { "api_version": "0.2.0", "pyjhora_version": "5.0.6", "ephemeris": "swiss-ephemeris-files", "source_code": "https://github.com/vedic-cloud/pyjhora-api" }
 }
 ```
 
@@ -85,6 +139,8 @@ Every request needs `date`, `time`, `latitude`, `longitude`, and **exactly one**
 - `utc_offset`: a fixed offset in hours, e.g. `5.5`.
 
 Optional: `ayanamsa` (default `LAHIRI`; see `/v1/meta`), `place_name` (label only).
+
+The full schema of every request and response is in the [spec](spec/openapi.yaml) and the docs.
 
 ### Conventions
 
@@ -116,6 +172,7 @@ response says which mode is active. Set `SWISSEPH_PATH` to use files from anothe
   | `WORKERS` | `2` | Uvicorn worker processes (Docker) |
   | `SWISSEPH_PATH` | `./ephe` (`/opt/ephe` in Docker) | Directory with `*.se1` files |
   | `SOURCE_URL` | this repository | Source link returned by the API (see License) |
+  | `VALIDATE_RESPONSES` | off | Also validate responses against the spec (on in tests) |
 
 - **Security.** The API has no authentication. Run it on a private network behind your own
   application, or put an authenticating gateway in front of it.
@@ -126,8 +183,7 @@ response says which mode is active. Set `SWISSEPH_PATH` to use files from anothe
 See [LICENSE](LICENSE).
 
 If you run a **modified** version of this service for users over a network, the AGPL requires you to
-offer them its source code. Set `SOURCE_URL` to your fork; the API reports it in every response and in
-its OpenAPI description.
+offer them its source code. Set `SOURCE_URL` to your fork; the API reports it in every response.
 
 PyJHora is by Sundar Sundaresan. The Swiss Ephemeris is by Astrodienst AG.
 This project is not affiliated with either.

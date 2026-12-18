@@ -6,3 +6,5 @@ __pycache__/
 .DS_Store
 # Swiss Ephemeris data: downloaded by scripts/fetch-ephemeris.sh
 ephe/
+site/
+.site-build/
