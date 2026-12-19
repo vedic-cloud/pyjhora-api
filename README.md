@@ -39,7 +39,7 @@ Use any OpenAPI 3.0 generator, and pin a release URL so your client doesn't chan
 ```sh
 npx @openapitools/openapi-generator-cli generate \
   -g python \
-  -i https://vedic-cloud.github.io/pyjhora-api/v/0.3.1/openapi.yaml \
+  -i https://vedic-cloud.github.io/pyjhora-api/v/0.4.0/openapi.yaml \
   -o pyjhora-client
 # or -g typescript-fetch, go, java, csharp, kotlin, rust, ...
 ```
@@ -109,6 +109,7 @@ with `openapi.yaml` and `openapi.json` attached. Every push to `main` refreshes 
 |---|---|---|
 | `POST` | `/v1/charts:calculate` | Birth chart: ascendant, planets (sign, degree, nakshatra, pada, house, retrograde, combust), requested divisional charts, tithi |
 | `POST` | `/v1/transits:calculate` | Planet positions and ascendant at any moment and place |
+| `POST` | `/v1/annualCharts:calculate` | Tajaka annual chart (varshaphal) for one birthday: solar-return moment, chart, muntha, the five officials and the lord of the year, Mudda dasha |
 | `POST` | `/v1/dashas:calculate` | A dasha timeline (`system: VIMSHOTTARI`) to 1–3 levels, plus the periods active on a given date |
 | `GET` | `/v1/capabilities` | Supported ayanamsas, divisional charts and dasha systems, and enum values in index order |
 | `GET` | `/health` | Liveness check |

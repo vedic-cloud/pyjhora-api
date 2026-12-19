@@ -118,3 +118,19 @@ def calculate_dashas(body: dict) -> dict:
     on_date = None if reference is None else _date(reference, "referenceDate")
     query = _query(body, levels=int(body.get("levels", 2)), on_date=on_date)
     return _with_input(engine.vimshottari(query), body)
+
+
+MAX_ANNUAL_AGE = 150
+
+
+def calculate_annual_chart(body: dict) -> dict:
+    factors = tuple(sorted(set(body.get("divisionalChartFactors", (1,)))))
+    query = _query(body, divisional_charts=factors, levels=int(body.get("dashaLevels", 1)), year=int(body["year"]))
+    age = query.year - query.date.year
+    if not 0 <= age <= MAX_ANNUAL_AGE:
+        raise InputError(
+            f"year must be between the birth year {query.date.year} and {query.date.year + MAX_ANNUAL_AGE}",
+            "YEAR_OUT_OF_RANGE",
+            {"year": str(query.year), "birthYear": str(query.date.year)},
+        )
+    return _with_input(engine.annual_chart(query), body)

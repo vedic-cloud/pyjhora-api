@@ -1,7 +1,7 @@
 # pyjhora-api
 
 Stateless HTTP API for Vedic astrology calculations (charts, divisional charts, transits, Vimshottari
-dasha), wrapping [PyJHora](https://github.com/naturalstupid/PyJHora). Public repo, **AGPL-3.0**. It is
+dasha, Tajaka annual charts), wrapping [PyJHora](https://github.com/naturalstupid/PyJHora). Public repo, **AGPL-3.0**. It is
 the chart service for LumiVidya (`vedic-cloud/lumividya`), but must stay a general-purpose API: no
 LumiVidya accounts, billing or interpretation here.
 
@@ -77,6 +77,12 @@ Write descriptions for readers who know no astrology; the guide's tone is the mo
   `skipif(not engine.HAS_EPHEMERIS_FILES)`.
 - PyJHora takes a **local** Julian day plus `drik.Place(..., tz_hours)`, not UTC.
 - Rahu/Ketu are true nodes (PyJHora default). The first Vimshottari period starts **before** birth.
+- **Don't use PyJHora's `tajaka.lord_of_the_year`** (5.0.6): it counts the muntha from the annual
+  ascendant instead of the birth ascendant, returns a list position instead of a planet when it falls
+  back to strength, uses birth + n sidereal years instead of the real solar return, and can pick
+  Rahu/Ketu as sign lords. `engine._year_officials` implements the rule; its docstring says how.
+- PyJHora's Tajaka `years` argument counts from 1 (= the birth year); the API's `year` is a calendar
+  year, so `index = year - birthYear + 1`.
 - **Client generators map schemas named `DateTime`/`Date`/`Timestamp` to built-in types** and break the
   generated Python client. Keep the names `CivilDateTime`/`CivilDate` and inline `format: date-time`
   fields. After schema changes, check a generated client still imports:

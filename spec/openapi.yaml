@@ -2,7 +2,7 @@ openapi: 3.0.3
 
 info:
   title: PyJHora API
-  version: 0.3.1
+  version: 0.4.0
   description: |
     A JSON API that calculates **Vedic astrology** charts: where the Sun, Moon and planets were in the
     sky at a given moment and place, and the timeline of planetary periods that Vedic astrology uses
@@ -14,8 +14,8 @@ info:
 
     Calculations are done by [PyJHora](https://github.com/naturalstupid/PyJHora) and the Swiss Ephemeris.
 
-    New to astrology? Read **Astrology in five minutes**, then **Reading a chart** and
-    **Reading a dasha timeline**. Each walks through a real response. **API conventions** explains the
+    New to astrology? Read **Astrology in five minutes**, then **Reading a chart**,
+    **Reading a dasha timeline** and **Annual charts**. Each walks through a real response. **API conventions** explains the
     request format and errors, which follow [Google's API design guide](https://google.aip.dev/).
 
     # Astrology in five minutes
@@ -228,6 +228,50 @@ info:
     Example: on 2026-12-18 Saturn is in Pisces (`signIndex` 11). The example person's ascendant is
     Capricorn (9). (11 - 9 + 12) % 12 + 1 = **house 3**.
 
+    # Annual charts (varshaphal)
+
+    `POST /v1/annualCharts:calculate` returns a person's **annual chart** for one year of their life.
+    Vedic astrologers use it, in a system called **Tajaka**, to forecast the year from one birthday to
+    the next.
+
+    ### How it works
+    Once a year the Sun comes back to exactly where it was at birth. That moment, the **solar
+    return**, is the start of the person's astrological year. It falls within about a day of the
+    birthday, at a different time of day each year. The annual chart is an ordinary chart cast for
+    that moment, at the birthplace. Its ascendant and houses describe the year ahead; the birth chart
+    still describes the person.
+
+    Send the birth details plus `year`: the calendar year of the birthday you want. `year: 2026`
+    gives the chart for 7 Dec 2026 to 7 Dec 2027 for someone born on 7 Dec.
+
+    ### Reading the response
+    For the example person and `year: 2026`:
+
+    - **`startTime`** `2026-12-07T21:40:10Z` (8 Dec, 03:10 in Chennai) and **`endTime`**: when this
+      year starts and ends. **`age`** 30 is the number of years completed at the start.
+    - **`ascendant`**, **`planets`**, **`divisionalCharts`**: the chart at that moment, read like a birth
+      chart. Here Libra rises, and `house` counts from Libra.
+    - **`daytime`** `false`: the return happened at night. Some rules below depend on this.
+    - **`muntha`**: a point that starts on the birth ascendant and moves one sign a year. At 30 it is
+      in Cancer, the 10th house of the year (career). Astrologers read the year's main focus from it.
+    - **`officials`**: the five planets that are candidates to rule the year, each with its `role`,
+      whether it aspects the year's ascendant, and its `strength` (pancha-vargeeya bala, out of 20).
+    - **`yearLord`**: the planet that rules the year, chosen from the officials. Here **Mars**.
+    - **`muddaDashaPeriods`**: Vimshottari compressed into one year. The 9 planets take turns ruling
+      parts of the year, in the same order and proportions as the 120-year timeline (Saturn's 19 years
+      become about 58 days). Like the birth timeline, the first period starts with a balance, so the
+      periods do not line up exactly with `startTime` and `endTime`.
+
+    ### How the year lord is chosen
+    The five officials are the lords of: the muntha's sign, the birth ascendant, the year's ascendant,
+    the year's ascendant by the day/night "tri-rasi" table, and the sign holding the Sun (day) or
+    Moon (night). Among them, the API picks the one that **aspects** the year's ascendant (Tajaka
+    aspects: trines and sextiles are friendly, squares, oppositions and the same sign are hostile;
+    friendly first). If several or none do, it picks the strongest. Traditions differ on this rule,
+    so `officials` gives everything needed to apply your own.
+
+    An annual chart never changes once calculated, so store it for that year.
+
     # Using it in an application
 
     ### What you need from the user
@@ -246,8 +290,10 @@ info:
     | Show "your current period" | `dashas:calculate` with `referenceDate` = today | `activePeriods` |
     | Show a life timeline | `dashas:calculate` with `levels: 1` or `2` | `periods` |
     | Daily or yearly forecasts | `transits:calculate` for the date, plus the saved birth chart | Transit houses, counted from the birth ascendant (above) |
+    | A forecast for the year | `annualCharts:calculate` with `year` | `yearLord`, `muntha`, the year's houses, `muddaDashaPeriods` |
 
-    A birth chart never changes, so calculate it once and store the response. Transits and the
+    A birth chart never changes, so calculate it once and store the response. The same goes for each
+    year's annual chart. Transits and the
     active periods change with time, so calculate them when needed.
 
     ### Answering questions with an AI model
@@ -343,19 +389,24 @@ info:
     | Dasha | A planetary period in a person's timeline |
     | Antardasha, pratyantardasha | Sub-period, sub-sub-period |
     | Graha | Planet (the nine bodies, including Rahu and Ketu) |
+    | Mudda dasha | Vimshottari compressed into one year, used with the annual chart |
+    | Muntha | A point that moves one sign a year from the birth ascendant |
     | House, bhava | One of 12 areas of life, counted from the ascendant |
     | Nakshatra | One of 27 lunar mansions, 13°20′ each |
     | Pada | A quarter of a nakshatra, 3°20′ |
     | Paksha | Half of the lunar month: Shukla (waxing) or Krishna (waning) |
     | Panchanga | The Hindu almanac: tithi, nakshatra and other daily factors |
     | Rasi | Sign; also the main (D1) chart |
+    | Tajaka | The system of annual charts |
     | Tithi | Lunar day, 1 to 30 |
     | Varga | Divisional chart (D9, D10, ...) |
+    | Varshaphal, varsha pravesh | Annual chart; the moment the year starts |
+    | Varsheshwara | Lord of the year |
     | Vimshottari | The 120-year dasha system used here |
 
     ### License
     The service is licensed AGPL-3.0-or-later. Every response reports where to get its source code
-    in `engine.source_code`.
+    in `engine.sourceCodeUri`.
   license:
     name: AGPL-3.0-or-later
     url: https://www.gnu.org/licenses/agpl-3.0.html
@@ -455,6 +506,40 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Transits"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        default:
+          $ref: "#/components/responses/Error"
+
+  /v1/annualCharts:calculate:
+    post:
+      tags: [Charts]
+      operationId: calculateAnnualChart
+      summary: Calculate an annual chart (varshaphal)
+      description: |
+        Calculates the Tajaka annual chart for the birthday in `year`: the moment the Sun returns to
+        its birth position, the chart at that moment at the birthplace, the muntha, the five officials
+        and the lord of the year, and the Mudda dasha periods for the year. See **Annual charts**.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CalculateAnnualChartRequest"
+            examples:
+              chennai:
+                summary: The year from the 2026 birthday
+                value:
+                  dateTime: { year: 1996, month: 12, day: 7, hours: 10, minutes: 34, timeZone: { id: Asia/Kolkata } }
+                  location: { latitude: 13.0878, longitude: 80.2785 }
+                  year: 2026
+      responses:
+        "200":
+          description: The annual chart.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AnnualChart"
         "400":
           $ref: "#/components/responses/BadRequest"
         default:
@@ -833,6 +918,45 @@ components:
         referenceDate:
           $ref: "#/components/schemas/CivilDate"
 
+    CalculateAnnualChartRequest:
+      type: object
+      additionalProperties: false
+      required: [dateTime, location, year]
+      properties:
+        dateTime:
+          $ref: "#/components/schemas/CivilDateTime"
+        location:
+          $ref: "#/components/schemas/LatLng"
+        placeName:
+          type: string
+          maxLength: 100
+          description: Optional label, echoed back. Not used in calculations.
+        ayanamsa:
+          $ref: "#/components/schemas/Ayanamsa"
+        year:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 9999
+          description: |
+            Calendar year of the birthday whose annual chart you want: from the birth year (the birth
+            chart itself) to 150 years later. The year starts within about a day of that birthday.
+          example: 2026
+        divisionalChartFactors:
+          type: array
+          description: Which divisional charts of the annual chart to include. Duplicates are ignored. Default `[1]`.
+          items:
+            $ref: "#/components/schemas/DivisionalChartFactor"
+          maxItems: 24
+          example: [1, 9]
+        dashaLevels:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 3
+          description: How finely to split the year's Mudda dasha. 1 = 9 periods, 2 = also sub-periods (81), 3 = also sub-sub-periods (729). Default 1.
+          example: 1
+
     # --------------------------------------------------------- responses
     Health:
       type: object
@@ -886,7 +1010,7 @@ components:
       description: |
         `google.rpc.ErrorInfo`: a machine-readable reason. Reasons: `INVALID_REQUEST` (does not match
         the schema), `INVALID_DATE_TIME`, `TIME_ZONE_MISSING`, `TIME_ZONE_CONFLICT`, `TIME_ZONE_UNKNOWN`,
-        `UTC_OFFSET_OUT_OF_RANGE`, `AYANAMSA_UNAVAILABLE`, `DASHA_SYSTEM_MISSING`, `CALCULATION_FAILED`,
+        `UTC_OFFSET_OUT_OF_RANGE`, `AYANAMSA_UNAVAILABLE`, `DASHA_SYSTEM_MISSING`, `YEAR_OUT_OF_RANGE`, `CALCULATION_FAILED`,
         `UNSUPPORTED_MEDIA_TYPE`, `NOT_ACCEPTABLE`, `REQUEST_TOO_LARGE`, `NOT_FOUND`, `METHOD_NOT_ALLOWED`, `INTERNAL`.
       required: ["@type", reason, domain, metadata]
       properties:
@@ -1208,7 +1332,11 @@ components:
         durationYears:
           type: number
           format: double
-          description: Length in dasha years, e.g. 16 for Jupiter's main period and 16 × 10 / 120 = 1.333333 for its Moon sub-period. PyJHora converts dasha years to dates using a year of about 365.24 days.
+          description: |
+            Length in years. In a Vimshottari timeline these are dasha years, e.g. 16 for Jupiter's main
+            period and 16 × 10 / 120 = 1.333333 for its Moon sub-period. In Mudda dasha the whole cycle is
+            one year, so Jupiter's period is 16 / 120 = 0.133333. PyJHora converts years to dates using a
+            year of about 365.24 days.
           example: 1.333333
 
     DashaBalance:
@@ -1250,6 +1378,131 @@ components:
         activePeriods:
           type: array
           description: The periods active on `referenceDate`, broadest first (period, sub-period, ...). Empty without `referenceDate`.
+          items:
+            $ref: "#/components/schemas/DashaPeriod"
+        engine:
+          $ref: "#/components/schemas/Engine"
+
+    Muntha:
+      type: object
+      description: The muntha, a point that starts on the birth ascendant and moves one sign each year.
+      required: [sign, signIndex, house]
+      properties:
+        sign:
+          $ref: "#/components/schemas/Sign"
+        signIndex:
+          type: integer
+          format: int32
+          minimum: 0
+          maximum: 11
+        house:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 12
+          description: House of the annual chart, counted from its ascendant.
+
+    YearOfficial:
+      type: object
+      description: One of the five officials (pancha-adhikari), the candidates for lord of the year.
+      required: [role, planet, aspectOnAscendant, strength]
+      properties:
+        role:
+          type: string
+          description: |
+            Why the planet is a candidate: lord of the muntha's sign, of the birth ascendant, of the
+            year's ascendant, the tri-rasi lord of the year's ascendant (a day/night table), or lord of
+            the sign holding the Sun (daytime return) or Moon (night-time return).
+          enum: [MUNTHA_LORD, BIRTH_ASCENDANT_LORD, YEAR_ASCENDANT_LORD, TRI_RASI_LORD, SUN_MOON_SIGN_LORD]
+        planet:
+          $ref: "#/components/schemas/Planet"
+        aspectOnAscendant:
+          type: string
+          description: |
+            The planet's Tajaka aspect on the year's ascendant: `BENEFIC` (trine or sextile), `MALEFIC`
+            (square, opposition or the same sign) or `NONE`.
+          enum: [BENEFIC, MALEFIC, NONE]
+        strength:
+          type: number
+          format: double
+          description: Pancha-vargeeya bala in the annual chart, 0 to 20; higher is stronger.
+          example: 12.8
+
+    AnnualChart:
+      type: object
+      description: A Tajaka annual chart (varshaphal).
+      required:
+        - input
+        - ayanamsa
+        - year
+        - age
+        - startTime
+        - endTime
+        - daytime
+        - ascendant
+        - planets
+        - divisionalCharts
+        - muntha
+        - officials
+        - yearLord
+        - muddaDashaPeriods
+        - engine
+      properties:
+        input:
+          $ref: "#/components/schemas/ResolvedInput"
+        ayanamsa:
+          $ref: "#/components/schemas/AyanamsaValue"
+        year:
+          type: integer
+          format: int32
+          description: The requested year.
+          example: 2026
+        age:
+          type: integer
+          format: int32
+          description: Years completed when this year starts.
+          example: 30
+        startTime:
+          type: string
+          format: date-time
+          description: The solar return that starts this year, UTC (RFC 3339). The chart is cast for this moment.
+          example: "2026-12-07T21:40:10Z"
+        endTime:
+          type: string
+          format: date-time
+          description: The next solar return, when this year ends, UTC (RFC 3339).
+          example: "2027-12-08T03:47:16Z"
+        daytime:
+          type: boolean
+          description: Whether the solar return happened between sunrise and sunset at the birthplace.
+        ascendant:
+          $ref: "#/components/schemas/Position"
+        planets:
+          type: array
+          description: The nine planets at the solar return, in the order Sun, Moon, Mars, Mercury, Jupiter, Venus, Saturn, Rahu, Ketu. `house` counts from the annual chart's ascendant.
+          minItems: 9
+          maxItems: 9
+          items:
+            $ref: "#/components/schemas/PlanetPosition"
+        divisionalCharts:
+          type: array
+          description: The requested divisional charts of the annual chart, in increasing factor order.
+          items:
+            $ref: "#/components/schemas/DivisionalChart"
+        muntha:
+          $ref: "#/components/schemas/Muntha"
+        officials:
+          type: array
+          description: The five officials in role order. The same planet can hold several roles.
+          minItems: 5
+          maxItems: 5
+          items:
+            $ref: "#/components/schemas/YearOfficial"
+        yearLord:
+          $ref: "#/components/schemas/Planet"
+        muddaDashaPeriods:
+          type: array
+          description: The year's Mudda dasha periods in order, to `dashaLevels` levels. The first starts before `startTime`.
           items:
             $ref: "#/components/schemas/DashaPeriod"
         engine:

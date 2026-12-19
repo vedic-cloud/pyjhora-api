@@ -31,8 +31,10 @@ from . import names
 # PyJHora prints sys.path changes on import; keep server logs clean.
 with contextlib.redirect_stdout(io.StringIO()):
     from jhora import const, utils
-    from jhora.horoscope.chart import charts
+    from jhora.horoscope.chart import charts, strength
+    from jhora.horoscope.dhasa.annual import mudda
     from jhora.horoscope.dhasa.graha import vimsottari
+    from jhora.horoscope.transit import tajaka
     from jhora.panchanga import drik
 
 log = logging.getLogger(__name__)
@@ -121,6 +123,7 @@ class Query:
     divisional_charts: tuple[int, ...] = (1, 9)
     levels: int = 2
     on_date: dt.date | None = None
+    year: int | None = None  # annual charts: the year of the birthday
 
 
 def engine_info() -> dict:
@@ -205,6 +208,26 @@ def _lords(t) -> list[str]:
     return [names.PLANET_ENUMS[i] for i in t]
 
 
+def _periods(ctx: _Context, rows, year_days: float) -> list[dict]:
+    """PyJHora dasha rows (lords, start tuple, length in years) as DashaPeriod dicts."""
+    periods = []
+    for i, (lords, start, length) in enumerate(rows):
+        begin = _tuple_to_datetime(start)
+        if i + 1 < len(rows):
+            end = _tuple_to_datetime(rows[i + 1][1])
+        else:
+            end = (begin + dt.timedelta(days=float(length) * year_days)).replace(microsecond=0)
+        periods.append(
+            {
+                "lords": _lords(lords),
+                "startTime": ctx.to_utc(begin),
+                "endTime": ctx.to_utc(end),
+                "durationYears": round(float(length), 6),
+            }
+        )
+    return periods
+
+
 class _Context:
     def __init__(self, date, time, latitude, longitude, offset, place_name, ayanamsa):
         self.date = date
@@ -232,9 +255,9 @@ def _set_ayanamsa(ctx: _Context) -> dict:
     return {"ayanamsa": ayanamsa_enum(ctx.ayanamsa), "degrees": round(drik.get_ayanamsa_value(ctx.jd), 6)}
 
 
-def _rasi(ctx: _Context) -> tuple[dict, list[dict], list]:
-    """Ascendant and planets in the rasi (D1) chart. Caller holds the lock."""
-    d1 = charts.divisional_chart(ctx.jd, ctx.place, divisional_chart_factor=1)
+def _rasi(ctx: _Context, jd: float | None = None) -> tuple[dict, list[dict], list]:
+    """Ascendant and planets in the rasi (D1) chart at `jd` (default: the request's moment). Caller holds the lock."""
+    d1 = charts.divisional_chart(ctx.jd if jd is None else jd, ctx.place, divisional_chart_factor=1)
     retro = set(charts.planets_in_retrograde(d1))
     combust = set(charts.planets_in_combustion(d1))
     asc_sign, asc_deg = d1[0][1]
@@ -343,22 +366,7 @@ def vimshottari(req: Query) -> dict:
         # PyJHora sets its dasha-year length (days) during the calculation; read it under the lock.
         year_days = vimsottari.year_duration
 
-    periods = []
-    for i, (lords, start, length) in enumerate(rows):
-        begin = _tuple_to_datetime(start)
-        if i + 1 < len(rows):
-            end = _tuple_to_datetime(rows[i + 1][1])
-        else:
-            end = begin + dt.timedelta(days=float(length) * year_days)
-            end = end.replace(microsecond=0)
-        periods.append(
-            {
-                "lords": _lords(lords),
-                "startTime": ctx.to_utc(begin),
-                "endTime": ctx.to_utc(end),
-                "durationYears": round(float(length), 6),
-            }
-        )
+    periods = _periods(ctx, rows, year_days)
 
     active = []
     for lords, start, end in (running_rows or [])[: req.levels]:
@@ -379,5 +387,131 @@ def vimshottari(req: Query) -> dict:
         "balanceAtBirth": {"years": int(years), "months": int(months), "days": int(days)},
         "periods": periods,
         "activePeriods": active,
+        "engine": engine_info(),
+    }
+
+
+# ------------------------------------------------------- annual (Tajaka) charts
+
+# Tajaka uses the classical sign lords only (Mars for Scorpio, Saturn for Aquarius; never Rahu/Ketu).
+_SIGN_LORDS = (2, 5, 3, 1, 0, 3, 5, 2, 4, 6, 6, 4)
+_OFFICIAL_ROLES = (
+    "MUNTHA_LORD",
+    "BIRTH_ASCENDANT_LORD",
+    "YEAR_ASCENDANT_LORD",
+    "TRI_RASI_LORD",
+    "SUN_MOON_SIGN_LORD",
+)
+
+
+def _local_hours(jd: float) -> float:
+    return utils.jd_to_gregorian(jd)[3]
+
+
+def _year_officials(ctx: _Context, jd_year: float, d1, natal_asc: int, age: int) -> tuple[dict, bool, list[dict], str]:
+    """Muntha, day/night, the five officials (pancha-adhikari) and the lord of the year. Caller holds the lock.
+
+    Follows PyJHora's Tajaka rule (`tajaka.lord_of_the_year`) with fixes for PyJHora 5.0.6: the muntha
+    counts from the *birth* ascendant; sign lords are classical (never Rahu/Ketu); the strongest
+    candidate is returned as a planet rather than a list position, and is chosen among the officials
+    that aspect the ascendant; and everything is judged at the exact solar return rather than at
+    birth + n sidereal years.
+    """
+    p_to_h = utils.get_planet_house_dictionary_from_planet_positions(d1)
+    h_to_p = utils.get_house_to_planet_dict_from_planet_to_house_dict(p_to_h)
+    year_asc = p_to_h[const._ascendant_symbol]
+    muntha_sign = (natal_asc + age) % 12
+
+    hours = _local_hours(jd_year)
+    daytime = drik.sunrise(jd_year, ctx.place)[0] <= hours < drik.sunset(jd_year, ctx.place)[0]
+    luminary = 0 if daytime else 1  # Sun by day, Moon by night
+    tri_rasi = const.tri_rasi_daytime_lords if daytime else const.tri_rasi_nighttime_lords
+    lords = (
+        _SIGN_LORDS[muntha_sign],
+        _SIGN_LORDS[natal_asc],
+        _SIGN_LORDS[year_asc],
+        tri_rasi[year_asc],
+        _SIGN_LORDS[p_to_h[luminary]],
+    )
+
+    bala = strength.pancha_vargeeya_bala(jd_year, ctx.place)
+    officials = []
+    for role, planet in zip(_OFFICIAL_ROLES, lords, strict=True):
+        if tajaka.planet_has_benefic_aspect_on_house(h_to_p, planet, year_asc):
+            aspect = "BENEFIC"
+        elif tajaka.planet_has_malefic_aspect_on_house(h_to_p, planet, year_asc):
+            aspect = "MALEFIC"
+        else:
+            aspect = "NONE"
+        officials.append(
+            {
+                "role": role,
+                "planet": names.PLANET_ENUMS[planet],
+                "aspectOnAscendant": aspect,
+                "strength": round(float(bala[planet]), 2),
+            }
+        )
+
+    # Lord of the year: the official aspecting the year's ascendant (benefic aspects first, then
+    # malefic); if none or several qualify, the strongest of them by pancha-vargeeya bala.
+    distinct = list(dict.fromkeys(lords))
+    shortlist = [p for p in distinct if tajaka.planet_has_benefic_aspect_on_house(h_to_p, p, year_asc)]
+    if not shortlist:
+        shortlist = [p for p in distinct if tajaka.planet_has_malefic_aspect_on_house(h_to_p, p, year_asc)]
+    if not shortlist:
+        shortlist = distinct
+    year_lord = max(shortlist, key=lambda p: (bala[p], -distinct.index(p)))
+
+    muntha = {
+        "sign": names.SIGN_ENUMS[muntha_sign],
+        "signIndex": muntha_sign,
+        "house": (muntha_sign - year_asc) % 12 + 1,
+    }
+    return muntha, daytime, officials, names.PLANET_ENUMS[year_lord]
+
+
+def annual_chart(req: Query) -> dict:
+    """Tajaka annual chart (varshaphal) for the birthday in `req.year`."""
+    ctx = _context(req)
+    assert req.year is not None
+    age = req.year - req.date.year
+    index = age + 1  # PyJHora counts years of life from 1 (the birth year)
+    dob = (req.date.year, req.date.month, req.date.day)
+    tob = (req.time.hour, req.time.minute, req.time.second)
+    with _calculating():
+        _set_ayanamsa(ctx)
+        natal_asc = charts.divisional_chart(ctx.jd, ctx.place, divisional_chart_factor=1)[0][1][0]
+        jd_year = drik.next_solar_date(ctx.jd, ctx.place, years=index)
+        jd_next = drik.next_solar_date(ctx.jd, ctx.place, years=index + 1)
+        ayanamsa = {"ayanamsa": ayanamsa_enum(ctx.ayanamsa), "degrees": round(drik.get_ayanamsa_value(jd_year), 6)}
+        ascendant, planets, d1 = _rasi(ctx, jd_year)
+        vargas = []
+        for factor in req.divisional_charts:
+            d = d1 if factor == 1 else charts.divisional_chart(jd_year, ctx.place, divisional_chart_factor=factor)
+            vargas.append(_varga(factor, d))
+        muntha, daytime, officials, year_lord = _year_officials(ctx, jd_year, d1, natal_asc, age)
+        rows = mudda.get_dhasa_antardhasa(
+            dob, tob, ctx.place, years=index, dhasa_level_index=const.MAHA_DHASA_DEPTH(req.levels), round_duration=False
+        )
+        year_days = vimsottari.year_duration  # set by the Mudda calculation; read under the lock
+
+    def utc(jd: float) -> str:
+        return ctx.to_utc(_tuple_to_datetime(utils.jd_to_gregorian(jd)))
+
+    return {
+        "input": ctx.resolved,
+        "ayanamsa": ayanamsa,
+        "year": req.year,
+        "age": age,
+        "startTime": utc(jd_year),
+        "endTime": utc(jd_next),
+        "daytime": daytime,
+        "ascendant": ascendant,
+        "planets": planets,
+        "divisionalCharts": vargas,
+        "muntha": muntha,
+        "officials": officials,
+        "yearLord": year_lord,
+        "muddaDashaPeriods": _periods(ctx, rows, year_days),
         "engine": engine_info(),
     }

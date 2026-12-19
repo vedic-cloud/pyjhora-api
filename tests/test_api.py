@@ -5,6 +5,7 @@ documented example; its ascendant is Capricorn.
 """
 
 import datetime as dt
+import itertools
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
@@ -19,6 +20,7 @@ client = create_app(validate_responses=True).test_client()
 CHART = "/v1/charts:calculate"
 TRANSITS = "/v1/transits:calculate"
 DASHAS = "/v1/dashas:calculate"
+ANNUAL = "/v1/annualCharts:calculate"
 
 
 def moment(year, month, day, hours, minutes, lat=13.0878, lng=80.2785, **zone):
@@ -270,6 +272,80 @@ def test_active_periods_contain_the_date_and_match_the_timeline():
     assert active[2] == timeline[("JUPITER", "MOON", "VENUS")]
 
 
+# ------------------------------------------------------------ annual charts
+
+
+def utc(value):
+    return dt.datetime.fromisoformat(value)
+
+
+def test_annual_chart_2026():
+    chart = post(ANNUAL, {**CHENNAI, "year": 2026})
+    assert (chart["year"], chart["age"]) == (2026, 30)
+    # The Sun is back at its birth longitude at the solar return.
+    birth_sun = planet(post(CHART, CHENNAI), "SUN")["siderealLongitude"]
+    assert abs(planet(chart, "SUN")["siderealLongitude"] - birth_sun) < 0.001
+    # 8 Dec 2026, about 03:10 in Chennai: before sunrise.
+    assert abs(utc(chart["startTime"]) - dt.datetime(2026, 12, 7, 21, 40, 10, tzinfo=dt.UTC)) < dt.timedelta(minutes=5)
+    assert dt.timedelta(days=365) < utc(chart["endTime"]) - utc(chart["startTime"]) < dt.timedelta(days=366)
+    assert chart["daytime"] is False
+    assert chart["ascendant"]["sign"] == "LIBRA"
+    # Muntha: birth ascendant (Capricorn) + 30 signs = Cancer, the 10th from Libra.
+    assert chart["muntha"] == {"sign": "CANCER", "signIndex": 3, "house": 10}
+    assert [o["role"] for o in chart["officials"]] == [
+        "MUNTHA_LORD",
+        "BIRTH_ASCENDANT_LORD",
+        "YEAR_ASCENDANT_LORD",
+        "TRI_RASI_LORD",
+        "SUN_MOON_SIGN_LORD",
+    ]
+    assert [o["planet"] for o in chart["officials"]] == ["MOON", "SATURN", "VENUS", "SATURN", "MARS"]
+    # Mars is the only official with a friendly aspect on the ascendant.
+    assert chart["yearLord"] == "MARS"
+    assert [p["house"] for p in chart["planets"]][:3] == [2, 2, 11]
+
+
+def test_annual_chart_year_lord_is_an_official():
+    for year in range(2020, 2031):
+        chart = post(ANNUAL, {**CHENNAI, "year": year})
+        assert chart["yearLord"] in {o["planet"] for o in chart["officials"]}
+        assert chart["muntha"]["signIndex"] == (9 + year - 1996) % 12
+
+
+def test_annual_chart_of_birth_year_is_the_birth_chart():
+    annual = post(ANNUAL, {**CHENNAI, "year": 1996})
+    birth = post(CHART, CHENNAI)
+    assert annual["age"] == 0
+    assert annual["ascendant"]["sign"] == birth["ascendant"]["sign"] == annual["muntha"]["sign"]
+    assert utc(annual["startTime"]) == dt.datetime(1996, 12, 7, 5, 4, tzinfo=dt.UTC)
+
+
+def test_consecutive_years_join_up():
+    this_year = post(ANNUAL, {**CHENNAI, "year": 2026})
+    next_year = post(ANNUAL, {**CHENNAI, "year": 2027})
+    assert this_year["endTime"] == next_year["startTime"]
+
+
+def test_mudda_dasha_covers_the_year():
+    chart = post(ANNUAL, {**CHENNAI, "year": 2026})
+    periods = chart["muddaDashaPeriods"]
+    assert len(periods) == 9
+    assert periods[0]["lords"] == ["MOON"]
+    assert abs(sum(p["durationYears"] for p in periods) - 1) < 1e-5
+    for a, b in itertools.pairwise(periods):
+        assert a["endTime"] == b["startTime"]
+    # Like a birth timeline, the first period starts with a balance, before the year starts.
+    assert utc(periods[0]["startTime"]) <= utc(chart["startTime"]) <= utc(periods[0]["endTime"])
+    deeper = post(ANNUAL, {**CHENNAI, "year": 2026, "dashaLevels": 2})["muddaDashaPeriods"]
+    assert len(deeper) == 81 and deeper[0]["lords"] == ["MOON", "MOON"]
+
+
+def test_annual_divisional_charts():
+    chart = post(ANNUAL, {**CHENNAI, "year": 2026, "divisionalChartFactors": [9, 1, 9]})
+    assert [d["factor"] for d in chart["divisionalCharts"]] == [1, 9]
+    assert [d["factor"] for d in post(ANNUAL, {**CHENNAI, "year": 2026})["divisionalCharts"]] == [1]
+
+
 # --------------------------------------------------------------- validation
 
 
@@ -304,6 +380,9 @@ def test_schema_violations_are_invalid_argument(body):
         (DASHAS, {**VIMSHOTTARI, "referenceDate": {"year": 2026, "month": 2, "day": 30}}, "INVALID_DATE_TIME"),
         (DASHAS, {**CHENNAI, "system": "DASHA_SYSTEM_UNSPECIFIED"}, "DASHA_SYSTEM_MISSING"),
         (DASHAS, CHENNAI, "INVALID_REQUEST"),  # system is required
+        (ANNUAL, CHENNAI, "INVALID_REQUEST"),  # year is required
+        (ANNUAL, {**CHENNAI, "year": 1995}, "YEAR_OUT_OF_RANGE"),
+        (ANNUAL, {**CHENNAI, "year": 2147}, "YEAR_OUT_OF_RANGE"),
     ],
 )
 def test_semantic_errors_have_reasons(path, body, expected):
