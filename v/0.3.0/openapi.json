@@ -1,0 +1,1423 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "PyJHora API",
+    "version": "0.3.0",
+    "description": "A JSON API that calculates **Vedic astrology** charts: where the Sun, Moon and planets were in the\nsky at a given moment and place, and the timeline of planetary periods that Vedic astrology uses\nfor timing.\n\nIt does the **astronomy and arithmetic**, not interpretation. It tells you \"the Moon was in Libra,\nin the 10th house\", not what that means for someone's life. Interpretation is up to your\napplication: an astrologer, your own rules, or an AI model you give this data to.\n\nCalculations are done by [PyJHora](https://github.com/naturalstupid/PyJHora) and the Swiss Ephemeris.\n\nNew to astrology? Read **Astrology in five minutes**, then **Reading a chart** and\n**Reading a dasha timeline**. Each walks through a real response. **API conventions** explains the\nrequest format and errors, which follow [Google's API design guide](https://google.aip.dev/).\n\n# Astrology in five minutes\n\nEverything in this API comes down to a few ideas.\n\n### The sky is a circle\nSeen from Earth, the Sun, Moon and planets all travel along the same narrow band of sky, like\nrunners on one circular track. Positions on that track are measured in degrees, **0 to 360**.\nIn responses this is `siderealLongitude`.\n\n### Signs: the circle cut into 12\nThe track is cut into **12 equal slices of 30°**, the zodiac signs: Aries, Taurus, Gemini, Cancer,\nLeo, Virgo, Libra, Scorpio, Sagittarius, Capricorn, Aquarius, Pisces. Think of them as the 12\nhours on a clock face.\n\n- `sign`: which slice something is in, e.g. `SCORPIO`.\n- `signIndex`: the same as a number, `0` = Aries to `11` = Pisces.\n- `degreeInSign`: how far into the slice, `0` to `30`. `0.5` has just entered; `29.5` is about to leave.\n\nSo `siderealLongitude = signIndex × 30 + degreeInSign`. The Sun at 21.57° of Scorpio (index 7) is at 231.57°.\n\n### Nakshatras: a finer cut into 27\nVedic astrology also cuts the same circle into **27 slices of 13°20′**, called **nakshatras**\n(lunar mansions). The Moon moves through roughly one a day, so they are used a lot for the Moon.\nEach nakshatra is cut again into **4 quarters**, called **padas** (`1` to `4`).\n\nSigns and nakshatras are just two rulers laid along the same circle, like inches and centimetres.\n\n### The nine \"planets\"\nVedic astrology uses nine bodies, called *grahas*, always in this order (`planetIndex` 0 to 8):\n\n| # | Name | What it is |\n|---|---|---|\n| 0 | Sun | |\n| 1 | Moon | |\n| 2 | Mars | |\n| 3 | Mercury | |\n| 4 | Jupiter | |\n| 5 | Venus | |\n| 6 | Saturn | |\n| 7 | Rahu | Not a physical body: one of the two points where the Moon's path crosses the Sun's path. Eclipses happen near them. |\n| 8 | Ketu | The other crossing point, always exactly opposite Rahu (180° away). |\n\nUranus, Neptune and Pluto are not used in traditional Vedic astrology.\n\n### The ascendant: why birth time and place matter\nAs the Earth turns, a different part of the zodiac rises over the eastern horizon, a new sign\nroughly **every two hours**. The sign rising at the moment of birth is the **ascendant**\n(*lagna*). It is the single most personal point in a chart. Two people born on the same day in the\nsame city have the same planets, but a different ascendant if they were born a few hours apart.\n\n### Houses: the 12 areas of life\nStarting from the ascendant's sign, the 12 signs are numbered as **houses 1 to 12**. Each house\ntraditionally stands for an area of life, for example house 1 the self, 7 partnerships, 10 career.\nA planet's `house` says which area it falls in for this person.\n\nThis API uses **whole-sign houses**, the traditional Vedic method: the whole ascendant sign is\nhouse 1, the next sign is house 2, and so on.\n\n### Why Vedic signs differ from \"newspaper\" signs\nWestern astrology measures the zodiac from the seasons. Vedic astrology measures it against the\nfixed stars. Because the Earth's axis slowly wobbles, the two have drifted apart by about **24°**\ntoday. That gap is the **ayanamsa**. Its exact value depends on which tradition you follow\n(`LAHIRI`, the default, is the most widely used in India). Because of it, many people's Vedic Sun\nsign is one sign earlier than their Western one.\n\n# Reading a chart\n\n`POST /v1/charts:calculate` returns everything about one moment: usually a birth. Here is the\nexample request (Chennai, 7 December 1996, 10:34 local time), then the response field by field:\n\n```json\n{\n  \"dateTime\": { \"year\": 1996, \"month\": 12, \"day\": 7, \"hours\": 10, \"minutes\": 34,\n                \"timeZone\": { \"id\": \"Asia/Kolkata\" } },\n  \"location\": { \"latitude\": 13.0878, \"longitude\": 80.2785 },\n  \"divisionalChartFactors\": [1, 9]\n}\n```\n\n### `input`: what was calculated\nYour input as the API understood it. Check `utcOffset` here: it is the offset from UTC that was\nactually in force at that date and place (`\"19800s\"`, i.e. 5 hours 30 minutes, for India).\n`julianDay` is an astronomer's day count; you can ignore it.\n\n### `ayanamsa`: which zodiac was used\n`{\"ayanamsa\": \"LAHIRI\", \"degrees\": 23.814256}`: the stars-based zodiac was 23.81° behind the\nseason-based one on that date. You only need this to compare with other software.\n\n### `ascendant`: the rising sign\n```json\n{ \"sign\": \"CAPRICORN\", \"degreeInSign\": 22.45, \"nakshatra\": \"SHRAVANA\", \"pada\": 4, ... }\n```\nCapricorn was rising, so for this person **Capricorn is house 1**, Aquarius house 2, and so on round\nto Sagittarius, house 12.\n\n### `planets`: where each planet was\nAlways nine entries, in the order Sun to Ketu:\n\n| planet | sign | degreeInSign | nakshatra | pada | house |\n|---|---|---|---|---|---|\n| SUN | SCORPIO | 21.57 | JYESHTHA | 2 | 11 |\n| MOON | LIBRA | 6.96 | SWATI | 1 | 10 |\n| MARS | LEO | 25.54 | PURVA_PHALGUNI | 4 | 8 |\n| MERCURY | SAGITTARIUS | 9.94 | MULA | 3 | 12 |\n| JUPITER | SAGITTARIUS | 25.83 | PURVA_ASHADHA | 4 | 12 |\n| VENUS | LIBRA | 23.72 | VISHAKHA | 2 | 10 |\n| SATURN | PISCES | 6.81 | UTTARA_BHADRAPADA | 2 | 3 |\n| RAHU | VIRGO | 11.70 | HASTA | 1 | 9 |\n| KETU | PISCES | 11.70 | UTTARA_BHADRAPADA | 3 | 3 |\n\nRead a row as a sentence: *\"The Moon was 6.96° into Libra, in the nakshatra Swati, in the 10th house.\"*\n\nTwo yes/no flags come with each planet:\n- `retrograde`: the planet *looks* as if it is moving backwards across the sky, as seen from Earth\n  (an optical effect, like overtaking a slower car). Only Mars, Mercury, Jupiter, Venus and Saturn\n  can be retrograde.\n- `combust`: the planet is so close to the Sun that it would be lost in the Sun's glare.\n  Traditionally this weakens it. Never set for the Sun itself, Rahu or Ketu.\n\n### `divisionalCharts`: zoomed-in charts\nA divisional chart (*varga*) cuts every sign into N equal parts and maps each part to a sign,\ngiving a new, \"zoomed-in\" chart that astrologers read for one topic. `D1` is the main chart above.\nAsk for others by factor with `divisionalChartFactors`:\n\n| Chart | Name | Traditionally used for |\n|---|---|---|\n| D1 | Rasi | Everything: the main chart |\n| D9 | Navamsa | Marriage and partnerships, and the underlying strength of planets. The most used after D1. |\n| D10 | Dasamsa | Career |\n\nEach entry has the `factor`, the `ascendant` and the nine `planets`, each with its sign in *that*\nchart. In the example, D9 gives a Cancer ascendant, the Sun in Capricorn and the Moon in Sagittarius.\n(D9 lines up exactly with padas: each pada is one navamsa.)\n\n### `panchanga`: the Moon's day\n- `tithi`: the lunar day. The Moon gains 12° on the Sun every lunar day, so a lunar month has 30\n  of them. `SHUKLA` paksha is the waxing half (new moon to full moon), `KRISHNA` the waning half.\n  `{\"number\": 27, \"paksha\": \"KRISHNA\", \"day\": \"DWADASHI\"}` is the 12th day of the waning half.\n- `moonNakshatra`, `moonNakshatraPada`: the Moon's nakshatra, often called the birth star.\n  It also decides where the dasha timeline starts (next section).\n\n### `engine`: how it was calculated\nThe API and PyJHora versions, whether precise ephemeris files were used, and where to get the\nsource code. Useful to log alongside saved charts.\n\n# Reading a dasha timeline\n\n`POST /v1/dashas:calculate` returns a person's life as a sequence of **planetary periods**.\nVedic astrologers use it for timing: which planet's themes are \"active\" at a given time. Send the\nsame `dateTime` and `location` as for a chart, plus `\"system\": \"VIMSHOTTARI\"`.\n\n### How the timeline works\nThe **Vimshottari** system is a fixed **120-year cycle** of nine periods (*maha dashas*), always in\nthis order and always these lengths:\n\n| Ketu | Venus | Sun | Moon | Mars | Rahu | Jupiter | Saturn | Mercury |\n|---|---|---|---|---|---|---|---|---|\n| 7 years | 20 | 6 | 10 | 7 | 18 | 16 | 19 | 17 |\n\nWhere a person *enters* the cycle depends on the Moon's nakshatra at birth. Each nakshatra belongs to\none planet, and how far the Moon had travelled through it decides how much of that planet's\nperiod is left.\n\n### `balanceAtBirth`\nIn the example the Moon was in Swati, which belongs to Rahu, and had only just entered it. So the\nperson was born near the start of Rahu's 18 years, with **17 years, 7 months, 7 days** left.\n\n### `periods`\nEvery period from birth, in order. Each has `lords`, `startTime`, `endTime` and `durationYears`.\n\n- **The first period starts before birth.** It is listed from where it began in the cycle, so the\n  example's first Rahu period starts on 1996-07-15, about five months before the birth. Use\n  `balanceAtBirth`, or clip `startTime` to the birth time, when showing it.\n- With `levels: 1` you get the 9 maha dashas. Each level splits every period into nine smaller ones,\n  in the same order and proportions, starting with the period's own planet:\n  - `levels: 2` (the default): 81 periods. `[\"JUPITER\", \"MOON\"]` reads *\"Jupiter period, Moon\n    sub-period\"* (*antardasha*).\n  - `levels: 3`: 729 periods, down to sub-sub-periods (*pratyantardasha*).\n- `startTime` and `endTime` are UTC timestamps. Convert them to the user's time zone for display.\n\n### `activePeriods`: what's active now\nPass `referenceDate` (e.g. today) to get the periods active on that date, from the broadest down.\nFor the example with `\"referenceDate\": {\"year\": 2026, \"month\": 12, \"day\": 18}`:\n\n```json\n[\n  { \"lords\": [\"JUPITER\"],         \"startTime\": \"2014-07-15T15:12:16Z\", \"endTime\": \"2030-07-15T11:52:21Z\", \"durationYears\": 16 },\n  { \"lords\": [\"JUPITER\", \"MOON\"], \"startTime\": \"2025-11-15T04:33:23Z\", \"endTime\": \"2027-03-13T21:08:50Z\", \"durationYears\": 1.333333 }\n]\n```\n\nRead: *\"This person is in their Jupiter period (2014 to 2030), and within it the Moon sub-period\n(November 2025 to March 2027).\"* This is the usual answer to \"what period am I in?\".\n\n# Transits\n\n`POST /v1/transits:calculate` returns where the planets are at **any** moment: today, or a date in the\nfuture. Astrologers compare these current positions with the birth chart (\"Saturn is now passing\nthrough your 3rd house\").\n\nThe `house` in a transit response is counted from the ascendant *at that moment*. To place a\ntransiting planet in a **person's** houses, count from their **birth** ascendant instead:\n\n```\nhouse = (transitPlanet.signIndex - birthChart.ascendant.signIndex + 12) % 12 + 1\n```\n\nExample: on 2026-12-18 Saturn is in Pisces (`signIndex` 11). The example person's ascendant is\nCapricorn (9). (11 - 9 + 12) % 12 + 1 = **house 3**.\n\n# Using it in an application\n\n### What you need from the user\nDate of birth, time of birth (as exact as possible: the ascendant changes every ~2 hours), and the\nplace. The API needs the place as a `location` (latitude and longitude) and a time zone such as\n`Asia/Kolkata`, so turn the place name into these with a geocoding service first. Always send\n`timeZone` rather than a fixed `utcOffset` for births: it applies historical rules such as daylight saving and India's\nwartime clock change.\n\n### Typical calls\n| You want to... | Call | Use |\n|---|---|---|\n| Show a birth chart | `charts:calculate` | `ascendant`, `planets` (sign, house) |\n| Draw a chart diagram | `charts:calculate` | Place each planet by `signIndex` (South Indian style, fixed signs) or by `house` (North Indian style, fixed houses) |\n| Show \"your Moon sign / birth star\" | `charts:calculate` | `planets[1].sign`, `panchanga.moonNakshatra` |\n| Show \"your current period\" | `dashas:calculate` with `referenceDate` = today | `activePeriods` |\n| Show a life timeline | `dashas:calculate` with `levels: 1` or `2` | `periods` |\n| Daily or yearly forecasts | `transits:calculate` for the date, plus the saved birth chart | Transit houses, counted from the birth ascendant (above) |\n\nA birth chart never changes, so calculate it once and store the response. Transits and the\nactive periods change with time, so calculate them when needed.\n\n### Answering questions with an AI model\nThe responses are designed to be handed to a language model as facts. For a question such as\n*\"How will my career go next year?\"*:\n\n1. Calculate (or load the saved) chart with `divisionalChartFactors: [1, 9, 10]`.\n2. Calculate the dasha timeline with `referenceDate` set to today, and transits for the coming months.\n3. Give the model the question plus a compact summary: the ascendant, each planet's sign, house,\n   nakshatra and flags, the D10 placements, the active periods and the relevant transits.\n4. Ask it to answer only from those facts and to name the placements it relied on.\n\nThe model then reasons about meaning; the API makes sure the facts are correct.\n\n### What the API does not do\n- Interpretation or predictions.\n- Turning place names into coordinates and time zones.\n- Compatibility matching, yogas, planetary strengths or other dasha systems (not yet).\n\n# API conventions\n\nThe API follows [Google's API design guide](https://google.aip.dev/) (the AIPs), so it looks like\nother Google-style APIs and works with their tooling.\n\n### Methods\nNothing is stored, so calculations are **custom methods** on a collection\n([AIP-136](https://google.aip.dev/136)): `POST /v1/charts:calculate`, `POST /v1/transits:calculate`,\n`POST /v1/dashas:calculate`. Some HTTP clients encode the `:` as `%3A`; both work.\n\n### Fields and values\n- JSON field names are `lowerCamelCase` ([AIP-140](https://google.aip.dev/140)).\n- Fixed values are `UPPER_SNAKE_CASE` enums such as `CAPRICORN` or `PURVA_PHALGUNI`\n  ([AIP-126](https://google.aip.dev/126)). Input enums have an `..._UNSPECIFIED` value meaning \"the default\".\n- Lists are never `null`; an empty list means \"none\".\n\n### Moments and places\nEvery calculation takes a `dateTime` and a `location`, using Google's common types\n([AIP-142](https://google.aip.dev/142), [AIP-143](https://google.aip.dev/143)):\n\n```json\n{\n  \"dateTime\": { \"year\": 1996, \"month\": 12, \"day\": 7, \"hours\": 10, \"minutes\": 34, \"seconds\": 0,\n                \"timeZone\": { \"id\": \"Asia/Kolkata\" } },\n  \"location\": { \"latitude\": 13.0878, \"longitude\": 80.2785 }\n}\n```\n\n- `dateTime` is **local** clock time at the place (`google.type.DateTime`). Give **exactly one** of:\n  - `timeZone.id`: an IANA time zone (recommended). Historical offsets and daylight saving are\n    applied, e.g. India's +06:30 war time in 1942-45.\n  - `utcOffset`: a fixed offset as a duration in seconds, e.g. `\"19800s\"` for +5:30.\n- `location` is a `google.type.LatLng`, in degrees, north and east positive.\n- Dates on their own, such as `referenceDate`, are `google.type.Date` objects.\n- Points in time in responses, such as `startTime`, are UTC timestamps (RFC 3339, ending in `Z`).\n\n### Errors\nErrors use Google's error format ([AIP-193](https://google.aip.dev/193)):\n\n```json\n{\n  \"error\": {\n    \"code\": 400,\n    \"message\": \"Unknown time zone: 'Mars/Olympus'\",\n    \"status\": \"INVALID_ARGUMENT\",\n    \"details\": [{\n      \"@type\": \"type.googleapis.com/google.rpc.ErrorInfo\",\n      \"reason\": \"TIME_ZONE_UNKNOWN\",\n      \"domain\": \"pyjhora-api.vedic-cloud.github.io\",\n      \"metadata\": { \"timeZone\": \"Mars/Olympus\" }\n    }]\n  }\n}\n```\n\n- `status` is `INVALID_ARGUMENT` when the request is wrong, and `OUT_OF_RANGE` when it is valid but\n  cannot be calculated (e.g. a date outside the ephemeris range). Both are HTTP `400`.\n- Branch on `details[0].reason`, not on `message`. The reasons are listed under `ErrorInfo` in the schemas.\n\n# Reference\n\n### Astronomy conventions\n- Positions are sidereal (star-based), using the requested ayanamsa (default `LAHIRI`).\n- Indexes: planets `0 = Sun ... 8 = Ketu`; signs `0 = Aries ... 11 = Pisces`;\n  nakshatras `0 = Ashwini ... 26 = Revati`. `GET /v1/capabilities` returns the enum values in index order.\n- `house` is the whole-sign house counted from the ascendant.\n- Rahu and Ketu are true nodes; their `retrograde` flag is not set.\n\n### Glossary\n| Term | Meaning |\n|---|---|\n| Ascendant, lagna | The sign rising in the east at the moment; house 1 |\n| Ayanamsa | The gap between the star-based and season-based zodiacs, ~24° today |\n| Dasha | A planetary period in a person's timeline |\n| Antardasha, pratyantardasha | Sub-period, sub-sub-period |\n| Graha | Planet (the nine bodies, including Rahu and Ketu) |\n| House, bhava | One of 12 areas of life, counted from the ascendant |\n| Nakshatra | One of 27 lunar mansions, 13°20′ each |\n| Pada | A quarter of a nakshatra, 3°20′ |\n| Paksha | Half of the lunar month: Shukla (waxing) or Krishna (waning) |\n| Panchanga | The Hindu almanac: tithi, nakshatra and other daily factors |\n| Rasi | Sign; also the main (D1) chart |\n| Tithi | Lunar day, 1 to 30 |\n| Varga | Divisional chart (D9, D10, ...) |\n| Vimshottari | The 120-year dasha system used here |\n\n### License\nThe service is licensed AGPL-3.0-or-later. Every response reports where to get its source code\nin `engine.source_code`.\n",
+    "license": {
+      "name": "AGPL-3.0-or-later",
+      "url": "https://www.gnu.org/licenses/agpl-3.0.html"
+    },
+    "contact": {
+      "name": "vedic-cloud",
+      "url": "https://github.com/vedic-cloud/pyjhora-api"
+    }
+  },
+  "servers": [
+    {
+      "url": "{baseUrl}",
+      "description": "Wherever you run the service (it is self-hosted).",
+      "variables": {
+        "baseUrl": {
+          "default": "http://localhost:8000",
+          "description": "Base URL of your deployment, e.g. from `docker run -p 8000:8000 pyjhora-api`."
+        }
+      }
+    }
+  ],
+  "security": [],
+  "tags": [
+    {
+      "name": "Charts",
+      "description": "Birth charts, divisional charts and transits."
+    },
+    {
+      "name": "Dashas",
+      "description": "Planetary period timelines."
+    },
+    {
+      "name": "Service",
+      "description": "Capabilities and health."
+    }
+  ],
+  "externalDocs": {
+    "description": "Source code and README",
+    "url": "https://github.com/vedic-cloud/pyjhora-api"
+  },
+  "paths": {
+    "/v1/charts:calculate": {
+      "post": {
+        "tags": [
+          "Charts"
+        ],
+        "operationId": "calculateChart",
+        "summary": "Calculate a birth chart",
+        "description": "Calculates the chart for one moment and place, usually a birth: the ascendant, the nine\nplanets (sign, degree, nakshatra, pada, house, retrograde, combust), the requested divisional\ncharts and the tithi. Nothing is stored.\n",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CalculateChartRequest"
+              },
+              "examples": {
+                "chennai": {
+                  "summary": "Chennai, 7 Dec 1996, 10:34 (PyJHora reference chart)",
+                  "value": {
+                    "dateTime": {
+                      "year": 1996,
+                      "month": 12,
+                      "day": 7,
+                      "hours": 10,
+                      "minutes": 34,
+                      "timeZone": {
+                        "id": "Asia/Kolkata"
+                      }
+                    },
+                    "location": {
+                      "latitude": 13.0878,
+                      "longitude": 80.2785
+                    },
+                    "placeName": "Chennai",
+                    "ayanamsa": "LAHIRI",
+                    "divisionalChartFactors": [
+                      1,
+                      9,
+                      10
+                    ]
+                  }
+                },
+                "fixedOffset": {
+                  "summary": "Using a fixed UTC offset (5h30m) instead of a time zone",
+                  "value": {
+                    "dateTime": {
+                      "year": 1990,
+                      "month": 1,
+                      "day": 15,
+                      "hours": 6,
+                      "minutes": 0,
+                      "utcOffset": "19800s"
+                    },
+                    "location": {
+                      "latitude": 28.6139,
+                      "longitude": 77.209
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The calculated chart.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Chart"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/transits:calculate": {
+      "post": {
+        "tags": [
+          "Charts"
+        ],
+        "operationId": "calculateTransits",
+        "summary": "Calculate transits",
+        "description": "Calculates where the planets and the ascendant are at any moment and place, such as today.\nTo place transits in a person's houses, count from their birth ascendant (see **Transits**).\n",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CalculateTransitsRequest"
+              },
+              "examples": {
+                "delhi": {
+                  "summary": "Delhi, 1 Aug 2024, noon",
+                  "value": {
+                    "dateTime": {
+                      "year": 2024,
+                      "month": 8,
+                      "day": 1,
+                      "hours": 12,
+                      "minutes": 0,
+                      "timeZone": {
+                        "id": "Asia/Kolkata"
+                      }
+                    },
+                    "location": {
+                      "latitude": 28.6139,
+                      "longitude": 77.209
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Planet positions at that moment.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Transits"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/dashas:calculate": {
+      "post": {
+        "tags": [
+          "Dashas"
+        ],
+        "operationId": "calculateDashas",
+        "summary": "Calculate a dasha timeline",
+        "description": "Calculates a person's timeline of planetary periods in the requested `system`, from birth,\nto 1-3 levels: level 1 gives the 9 main periods, level 2 also the 81 sub-periods, level 3\nalso the 729 sub-sub-periods. With `referenceDate`, also returns the periods active on that date.\n",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CalculateDashasRequest"
+              },
+              "examples": {
+                "chennai": {
+                  "summary": "Periods and sub-periods, plus the ones active on a date",
+                  "value": {
+                    "system": "VIMSHOTTARI",
+                    "dateTime": {
+                      "year": 1996,
+                      "month": 12,
+                      "day": 7,
+                      "hours": 10,
+                      "minutes": 34,
+                      "timeZone": {
+                        "id": "Asia/Kolkata"
+                      }
+                    },
+                    "location": {
+                      "latitude": 13.0878,
+                      "longitude": 80.2785
+                    },
+                    "levels": 2,
+                    "referenceDate": {
+                      "year": 2026,
+                      "month": 12,
+                      "day": 18
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The dasha timeline.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashaTimeline"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/capabilities": {
+      "get": {
+        "tags": [
+          "Service"
+        ],
+        "operationId": "getCapabilities",
+        "summary": "Get capabilities",
+        "description": "What this deployment supports: ayanamsas, divisional charts and dasha systems, and the enum\nvalues used for planets, signs and nakshatras in index order. The star-based `TRUE_*`\nayanamsas are only available when the deployment has Swiss Ephemeris data files\n(`engine.ephemeris` = `SWISS_EPHEMERIS_FILES`).\n",
+        "responses": {
+          "200": {
+            "description": "Supported options.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Capabilities"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/health": {
+      "get": {
+        "tags": [
+          "Service"
+        ],
+        "operationId": "getHealth",
+        "summary": "Health check",
+        "description": "Liveness check for load balancers and container health checks. Not versioned.",
+        "responses": {
+          "200": {
+            "description": "The service is running.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "responses": {
+      "BadRequest": {
+        "description": "The request is invalid (`INVALID_ARGUMENT`), or valid but outside what can be calculated\n(`OUT_OF_RANGE`). `error.details[0].reason` says why.\n",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            },
+            "example": {
+              "error": {
+                "code": 400,
+                "message": "Unknown time zone: 'Mars/Olympus'",
+                "status": "INVALID_ARGUMENT",
+                "details": [
+                  {
+                    "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+                    "reason": "TIME_ZONE_UNKNOWN",
+                    "domain": "pyjhora-api.vedic-cloud.github.io",
+                    "metadata": {
+                      "timeZone": "Mars/Olympus"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      "Error": {
+        "description": "Any other error, e.g. `NOT_FOUND`, `INTERNAL`.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "CivilDateTime": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "A local civil date and time (`google.type.DateTime`). Give **exactly one** of `timeZone`\n(recommended: historical offsets and daylight saving are applied) or `utcOffset`.\n",
+        "required": [
+          "year",
+          "month",
+          "day",
+          "hours",
+          "minutes"
+        ],
+        "properties": {
+          "year": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "maximum": 9999,
+            "example": 1996
+          },
+          "month": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "maximum": 12,
+            "example": 12
+          },
+          "day": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "maximum": 31,
+            "example": 7
+          },
+          "hours": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0,
+            "maximum": 23,
+            "description": "24-hour clock.",
+            "example": 10
+          },
+          "minutes": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0,
+            "maximum": 59,
+            "example": 34
+          },
+          "seconds": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0,
+            "maximum": 59,
+            "default": 0,
+            "example": 0
+          },
+          "timeZone": {
+            "$ref": "#/components/schemas/TimeZone"
+          },
+          "utcOffset": {
+            "$ref": "#/components/schemas/Duration"
+          }
+        }
+      },
+      "TimeZone": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "An IANA time zone (`google.type.TimeZone`).",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "IANA time zone name.",
+            "example": "Asia/Kolkata"
+          },
+          "version": {
+            "type": "string",
+            "maxLength": 32,
+            "description": "Ignored; the service uses its own copy of the IANA database."
+          }
+        }
+      },
+      "Duration": {
+        "type": "string",
+        "description": "A duration in seconds with an `s` suffix (`google.protobuf.Duration`). As a UTC offset it\nmust be within ±14 hours, e.g. `19800s` = +5:30, `-18000s` = -5:00.\n",
+        "pattern": "^-?[0-9]{1,12}(\\.[0-9]{1,9})?s$",
+        "example": "19800s"
+      },
+      "CivilDate": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "A calendar date (`google.type.Date`).",
+        "required": [
+          "year",
+          "month",
+          "day"
+        ],
+        "properties": {
+          "year": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "maximum": 9999,
+            "example": 2026
+          },
+          "month": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "maximum": 12,
+            "example": 12
+          },
+          "day": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "maximum": 31,
+            "example": 18
+          }
+        }
+      },
+      "LatLng": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "A place on Earth in degrees (`google.type.LatLng`).",
+        "required": [
+          "latitude",
+          "longitude"
+        ],
+        "properties": {
+          "latitude": {
+            "type": "number",
+            "format": "double",
+            "minimum": -90,
+            "maximum": 90,
+            "description": "North positive.",
+            "example": 13.0878
+          },
+          "longitude": {
+            "type": "number",
+            "format": "double",
+            "minimum": -180,
+            "maximum": 180,
+            "description": "East positive.",
+            "example": 80.2785
+          }
+        }
+      },
+      "Ayanamsa": {
+        "type": "string",
+        "description": "Which star-based zodiac to use. Traditions differ slightly; `LAHIRI` is the most widely used\nin India and the default (`AYANAMSA_UNSPECIFIED` also means `LAHIRI`). `TRUE_*` modes need\nSwiss Ephemeris data files; see `GET /v1/capabilities`.\n",
+        "enum": [
+          "AYANAMSA_UNSPECIFIED",
+          "FAGAN",
+          "KP",
+          "LAHIRI",
+          "RAMAN",
+          "USHASHASHI",
+          "YUKTESHWAR",
+          "SURYASIDDHANTA",
+          "SURYASIDDHANTA_MSUN",
+          "ARYABHATA",
+          "ARYABHATA_MSUN",
+          "SS_CITRA",
+          "TRUE_CITRA",
+          "TRUE_REVATI",
+          "SS_REVATI",
+          "SENTHIL",
+          "TRUE_LAHIRI",
+          "TRUE_PUSHYA",
+          "TRUE_MULA",
+          "KP_SENTHIL",
+          "SUNDAR_SS"
+        ]
+      },
+      "DashaSystem": {
+        "type": "string",
+        "description": "The dasha system. `VIMSHOTTARI` (120-year cycle) is the only one so far.",
+        "enum": [
+          "DASHA_SYSTEM_UNSPECIFIED",
+          "VIMSHOTTARI"
+        ]
+      },
+      "Planet": {
+        "type": "string",
+        "description": "The nine grahas, in index order 0-8. Rahu and Ketu are the Moon's nodes.",
+        "enum": [
+          "SUN",
+          "MOON",
+          "MARS",
+          "MERCURY",
+          "JUPITER",
+          "VENUS",
+          "SATURN",
+          "RAHU",
+          "KETU"
+        ]
+      },
+      "Sign": {
+        "type": "string",
+        "description": "The 12 zodiac signs, in index order 0-11.",
+        "enum": [
+          "ARIES",
+          "TAURUS",
+          "GEMINI",
+          "CANCER",
+          "LEO",
+          "VIRGO",
+          "LIBRA",
+          "SCORPIO",
+          "SAGITTARIUS",
+          "CAPRICORN",
+          "AQUARIUS",
+          "PISCES"
+        ]
+      },
+      "Nakshatra": {
+        "type": "string",
+        "description": "The 27 nakshatras (lunar mansions), in index order 0-26.",
+        "enum": [
+          "ASHWINI",
+          "BHARANI",
+          "KRITTIKA",
+          "ROHINI",
+          "MRIGASHIRA",
+          "ARDRA",
+          "PUNARVASU",
+          "PUSHYA",
+          "ASHLESHA",
+          "MAGHA",
+          "PURVA_PHALGUNI",
+          "UTTARA_PHALGUNI",
+          "HASTA",
+          "CHITRA",
+          "SWATI",
+          "VISHAKHA",
+          "ANURADHA",
+          "JYESHTHA",
+          "MULA",
+          "PURVA_ASHADHA",
+          "UTTARA_ASHADHA",
+          "SHRAVANA",
+          "DHANISHTA",
+          "SHATABHISHA",
+          "PURVA_BHADRAPADA",
+          "UTTARA_BHADRAPADA",
+          "REVATI"
+        ]
+      },
+      "DivisionalChartFactor": {
+        "type": "integer",
+        "format": "int32",
+        "description": "Which divisional chart, e.g. 1 = main chart (D1), 9 = navamsa (D9), 10 = dasamsa (D10).",
+        "enum": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          16,
+          20,
+          24,
+          27,
+          30,
+          40,
+          45,
+          60,
+          81,
+          108,
+          144,
+          150
+        ]
+      },
+      "CalculateChartRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "dateTime",
+          "location"
+        ],
+        "properties": {
+          "dateTime": {
+            "$ref": "#/components/schemas/CivilDateTime"
+          },
+          "location": {
+            "$ref": "#/components/schemas/LatLng"
+          },
+          "placeName": {
+            "type": "string",
+            "maxLength": 100,
+            "description": "Optional label, echoed back. Not used in calculations.",
+            "example": "Chennai"
+          },
+          "ayanamsa": {
+            "$ref": "#/components/schemas/Ayanamsa"
+          },
+          "divisionalChartFactors": {
+            "type": "array",
+            "description": "Which divisional charts to include. Duplicates are ignored. Default `[1, 9]`.",
+            "items": {
+              "$ref": "#/components/schemas/DivisionalChartFactor"
+            },
+            "maxItems": 24,
+            "example": [
+              1,
+              9
+            ]
+          }
+        }
+      },
+      "CalculateTransitsRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "dateTime",
+          "location"
+        ],
+        "properties": {
+          "dateTime": {
+            "$ref": "#/components/schemas/CivilDateTime"
+          },
+          "location": {
+            "$ref": "#/components/schemas/LatLng"
+          },
+          "placeName": {
+            "type": "string",
+            "maxLength": 100,
+            "description": "Optional label, echoed back. Not used in calculations."
+          },
+          "ayanamsa": {
+            "$ref": "#/components/schemas/Ayanamsa"
+          }
+        }
+      },
+      "CalculateDashasRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "system",
+          "dateTime",
+          "location"
+        ],
+        "properties": {
+          "system": {
+            "$ref": "#/components/schemas/DashaSystem"
+          },
+          "dateTime": {
+            "$ref": "#/components/schemas/CivilDateTime"
+          },
+          "location": {
+            "$ref": "#/components/schemas/LatLng"
+          },
+          "placeName": {
+            "type": "string",
+            "maxLength": 100,
+            "description": "Optional label, echoed back. Not used in calculations."
+          },
+          "ayanamsa": {
+            "$ref": "#/components/schemas/Ayanamsa"
+          },
+          "levels": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "maximum": 3,
+            "description": "How finely to split the timeline. 1 = the 9 main periods, 2 = also sub-periods (81), 3 = also sub-sub-periods (729). Default 2.",
+            "example": 2
+          },
+          "referenceDate": {
+            "$ref": "#/components/schemas/CivilDate"
+          }
+        }
+      },
+      "Health": {
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok"
+            ]
+          }
+        }
+      },
+      "ErrorResponse": {
+        "type": "object",
+        "description": "The Google API error format (AIP-193).",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/Status"
+          }
+        }
+      },
+      "Status": {
+        "type": "object",
+        "description": "`google.rpc.Status`.",
+        "required": [
+          "code",
+          "message",
+          "status",
+          "details"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int32",
+            "description": "HTTP status code.",
+            "example": 400
+          },
+          "message": {
+            "type": "string",
+            "description": "A developer-facing explanation in English.",
+            "example": "Unknown time zone: 'Mars/Olympus'"
+          },
+          "status": {
+            "type": "string",
+            "description": "The canonical error code.",
+            "enum": [
+              "INVALID_ARGUMENT",
+              "OUT_OF_RANGE",
+              "NOT_FOUND",
+              "UNIMPLEMENTED",
+              "INTERNAL",
+              "UNAVAILABLE",
+              "UNKNOWN"
+            ],
+            "example": "INVALID_ARGUMENT"
+          },
+          "details": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ErrorInfo"
+            }
+          }
+        }
+      },
+      "ErrorInfo": {
+        "type": "object",
+        "description": "`google.rpc.ErrorInfo`: a machine-readable reason. Reasons: `INVALID_REQUEST` (does not match\nthe schema), `INVALID_DATE_TIME`, `TIME_ZONE_MISSING`, `TIME_ZONE_CONFLICT`, `TIME_ZONE_UNKNOWN`,\n`UTC_OFFSET_OUT_OF_RANGE`, `AYANAMSA_UNAVAILABLE`, `DASHA_SYSTEM_MISSING`, `CALCULATION_FAILED`,\n`UNSUPPORTED_MEDIA_TYPE`, `NOT_ACCEPTABLE`, `REQUEST_TOO_LARGE`, `NOT_FOUND`, `METHOD_NOT_ALLOWED`, `INTERNAL`.\n",
+        "required": [
+          "@type",
+          "reason",
+          "domain",
+          "metadata"
+        ],
+        "properties": {
+          "@type": {
+            "type": "string",
+            "enum": [
+              "type.googleapis.com/google.rpc.ErrorInfo"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "example": "TIME_ZONE_UNKNOWN"
+          },
+          "domain": {
+            "type": "string",
+            "example": "pyjhora-api.vedic-cloud.github.io"
+          },
+          "metadata": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "Engine": {
+        "type": "object",
+        "description": "How the result was calculated.",
+        "required": [
+          "apiVersion",
+          "pyjhoraVersion",
+          "ephemeris",
+          "sourceCodeUri"
+        ],
+        "properties": {
+          "apiVersion": {
+            "type": "string",
+            "example": "0.3.0"
+          },
+          "pyjhoraVersion": {
+            "type": "string",
+            "example": "5.0.6"
+          },
+          "ephemeris": {
+            "type": "string",
+            "enum": [
+              "SWISS_EPHEMERIS_FILES",
+              "MOSHIER"
+            ],
+            "description": "Planet data source. `MOSHIER` is the built-in fallback used without data files."
+          },
+          "sourceCodeUri": {
+            "type": "string",
+            "description": "Where to get the source code of this service (AGPL-3.0).",
+            "example": "https://github.com/vedic-cloud/pyjhora-api"
+          }
+        }
+      },
+      "ResolvedInput": {
+        "type": "object",
+        "description": "Your input as the API understood it, including the UTC offset that was in force at that date and place.",
+        "required": [
+          "dateTime",
+          "location",
+          "placeName",
+          "utcOffset",
+          "julianDay"
+        ],
+        "properties": {
+          "dateTime": {
+            "$ref": "#/components/schemas/CivilDateTime"
+          },
+          "location": {
+            "$ref": "#/components/schemas/LatLng"
+          },
+          "placeName": {
+            "type": "string",
+            "example": "Chennai"
+          },
+          "utcOffset": {
+            "$ref": "#/components/schemas/Duration"
+          },
+          "julianDay": {
+            "type": "number",
+            "format": "double",
+            "description": "An astronomer's continuous day count for the moment (PyJHora convention, from local time). Safe to ignore.",
+            "example": 2450424.940278
+          }
+        }
+      },
+      "AyanamsaValue": {
+        "type": "object",
+        "description": "Which star-based zodiac was used, and its offset from the season-based (Western) zodiac.",
+        "required": [
+          "ayanamsa",
+          "degrees"
+        ],
+        "properties": {
+          "ayanamsa": {
+            "$ref": "#/components/schemas/Ayanamsa"
+          },
+          "degrees": {
+            "type": "number",
+            "format": "double",
+            "description": "Degrees between the star-based and season-based zodiacs at that moment (about 24° today).",
+            "example": 23.814256
+          }
+        }
+      },
+      "Position": {
+        "type": "object",
+        "description": "Where something is on the zodiac circle, as a sign, a nakshatra and a pada.",
+        "required": [
+          "sign",
+          "signIndex",
+          "degreeInSign",
+          "siderealLongitude",
+          "nakshatra",
+          "nakshatraIndex",
+          "pada"
+        ],
+        "properties": {
+          "sign": {
+            "$ref": "#/components/schemas/Sign"
+          },
+          "signIndex": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0,
+            "maximum": 11,
+            "description": "The sign as a number, 0 = Aries ... 11 = Pisces. Handy for counting houses.",
+            "example": 9
+          },
+          "degreeInSign": {
+            "type": "number",
+            "format": "double",
+            "minimum": 0,
+            "maximum": 30,
+            "description": "How far into the sign, 0 (just entered) to 30 (about to leave).",
+            "example": 22.445759
+          },
+          "siderealLongitude": {
+            "type": "number",
+            "format": "double",
+            "minimum": 0,
+            "maximum": 360,
+            "description": "Position on the full 360° circle, counted from the start of Aries. Equals `signIndex * 30 + degreeInSign`.",
+            "example": 292.445759
+          },
+          "nakshatra": {
+            "$ref": "#/components/schemas/Nakshatra"
+          },
+          "nakshatraIndex": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0,
+            "maximum": 26,
+            "description": "The nakshatra as a number, 0 = Ashwini ... 26 = Revati.",
+            "example": 21
+          },
+          "pada": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "maximum": 4,
+            "description": "Which quarter of the nakshatra, 1 to 4.",
+            "example": 4
+          }
+        }
+      },
+      "PlanetPosition": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Position"
+          },
+          {
+            "type": "object",
+            "required": [
+              "planet",
+              "planetIndex",
+              "house",
+              "retrograde",
+              "combust"
+            ],
+            "properties": {
+              "planet": {
+                "$ref": "#/components/schemas/Planet"
+              },
+              "planetIndex": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0,
+                "maximum": 8,
+                "description": "The planet as a number, 0 = Sun ... 8 = Ketu. Planets are always listed in this order.",
+                "example": 0
+              },
+              "house": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 1,
+                "maximum": 12,
+                "description": "Which of the 12 houses (areas of life) it is in. The ascendant's sign is house 1, the next sign house 2, and so on.",
+                "example": 11
+              },
+              "retrograde": {
+                "type": "boolean",
+                "description": "The planet appears to move backwards as seen from Earth. Only Mars, Mercury, Jupiter, Venus and Saturn can be retrograde.",
+                "example": false
+              },
+              "combust": {
+                "type": "boolean",
+                "description": "The planet is so close to the Sun it would be hidden in its glare. Never set for the Sun, Rahu or Ketu.",
+                "example": false
+              }
+            }
+          }
+        ]
+      },
+      "DivisionalPlacement": {
+        "type": "object",
+        "description": "Where the ascendant or a planet falls in a divisional chart.",
+        "required": [
+          "sign",
+          "signIndex",
+          "degreeInSign"
+        ],
+        "properties": {
+          "sign": {
+            "$ref": "#/components/schemas/Sign"
+          },
+          "signIndex": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0,
+            "maximum": 11,
+            "example": 3
+          },
+          "degreeInSign": {
+            "type": "number",
+            "format": "double",
+            "minimum": 0,
+            "maximum": 30,
+            "example": 22.01183
+          }
+        }
+      },
+      "DivisionalPlanetPlacement": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/DivisionalPlacement"
+          },
+          {
+            "type": "object",
+            "required": [
+              "planet"
+            ],
+            "properties": {
+              "planet": {
+                "$ref": "#/components/schemas/Planet"
+              }
+            }
+          }
+        ]
+      },
+      "DivisionalChart": {
+        "type": "object",
+        "description": "A \"zoomed-in\" chart. D1 is the main chart, D9 (navamsa) is used for marriage and planetary\nstrength, D10 (dasamsa) for career.\n",
+        "required": [
+          "factor",
+          "ascendant",
+          "planets"
+        ],
+        "properties": {
+          "factor": {
+            "$ref": "#/components/schemas/DivisionalChartFactor"
+          },
+          "ascendant": {
+            "$ref": "#/components/schemas/DivisionalPlacement"
+          },
+          "planets": {
+            "type": "array",
+            "description": "The nine planets, in index order.",
+            "minItems": 9,
+            "maxItems": 9,
+            "items": {
+              "$ref": "#/components/schemas/DivisionalPlanetPlacement"
+            }
+          }
+        }
+      },
+      "Tithi": {
+        "type": "object",
+        "description": "The lunar day.",
+        "required": [
+          "number",
+          "paksha",
+          "day"
+        ],
+        "properties": {
+          "number": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "maximum": 30,
+            "description": "Lunar day of the month. 1-15 are the waxing half (Shukla, new moon to full moon), 16-30 the waning half (Krishna).",
+            "example": 27
+          },
+          "paksha": {
+            "type": "string",
+            "enum": [
+              "SHUKLA",
+              "KRISHNA"
+            ],
+            "description": "`SHUKLA` = waxing half of the lunar month, `KRISHNA` = waning half."
+          },
+          "day": {
+            "type": "string",
+            "description": "Name of the day within its half, e.g. `DWADASHI` = 12th. Day 15 is `PURNIMA` (full moon) or `AMAVASYA` (new moon).",
+            "enum": [
+              "PRATIPADA",
+              "DWITIYA",
+              "TRITIYA",
+              "CHATURTHI",
+              "PANCHAMI",
+              "SHASHTHI",
+              "SAPTAMI",
+              "ASHTAMI",
+              "NAVAMI",
+              "DASHAMI",
+              "EKADASHI",
+              "DWADASHI",
+              "TRAYODASHI",
+              "CHATURDASHI",
+              "PURNIMA",
+              "AMAVASYA"
+            ]
+          }
+        }
+      },
+      "Panchanga": {
+        "type": "object",
+        "description": "Lunar-calendar facts about the moment.",
+        "required": [
+          "tithi",
+          "moonNakshatra",
+          "moonNakshatraPada"
+        ],
+        "properties": {
+          "tithi": {
+            "$ref": "#/components/schemas/Tithi"
+          },
+          "moonNakshatra": {
+            "$ref": "#/components/schemas/Nakshatra"
+          },
+          "moonNakshatraPada": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "maximum": 4,
+            "example": 1
+          }
+        }
+      },
+      "Chart": {
+        "type": "object",
+        "description": "A calculated chart.",
+        "required": [
+          "input",
+          "ayanamsa",
+          "ascendant",
+          "planets",
+          "divisionalCharts",
+          "panchanga",
+          "engine"
+        ],
+        "properties": {
+          "input": {
+            "$ref": "#/components/schemas/ResolvedInput"
+          },
+          "ayanamsa": {
+            "$ref": "#/components/schemas/AyanamsaValue"
+          },
+          "ascendant": {
+            "$ref": "#/components/schemas/Position"
+          },
+          "planets": {
+            "type": "array",
+            "description": "The nine planets, always in the order Sun, Moon, Mars, Mercury, Jupiter, Venus, Saturn, Rahu, Ketu.",
+            "minItems": 9,
+            "maxItems": 9,
+            "items": {
+              "$ref": "#/components/schemas/PlanetPosition"
+            }
+          },
+          "divisionalCharts": {
+            "type": "array",
+            "description": "The requested divisional charts, in increasing factor order.",
+            "items": {
+              "$ref": "#/components/schemas/DivisionalChart"
+            }
+          },
+          "panchanga": {
+            "$ref": "#/components/schemas/Panchanga"
+          },
+          "engine": {
+            "$ref": "#/components/schemas/Engine"
+          }
+        }
+      },
+      "Transits": {
+        "type": "object",
+        "description": "Planet positions at a moment.",
+        "required": [
+          "input",
+          "ayanamsa",
+          "ascendant",
+          "planets",
+          "engine"
+        ],
+        "properties": {
+          "input": {
+            "$ref": "#/components/schemas/ResolvedInput"
+          },
+          "ayanamsa": {
+            "$ref": "#/components/schemas/AyanamsaValue"
+          },
+          "ascendant": {
+            "$ref": "#/components/schemas/Position"
+          },
+          "planets": {
+            "type": "array",
+            "minItems": 9,
+            "maxItems": 9,
+            "items": {
+              "$ref": "#/components/schemas/PlanetPosition"
+            }
+          },
+          "engine": {
+            "$ref": "#/components/schemas/Engine"
+          }
+        }
+      },
+      "DashaPeriod": {
+        "type": "object",
+        "description": "One planetary period in the timeline.",
+        "required": [
+          "lords",
+          "startTime",
+          "endTime",
+          "durationYears"
+        ],
+        "properties": {
+          "lords": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 3,
+            "description": "The planets ruling the period, broadest first. `[JUPITER, MOON]` = Jupiter period, Moon sub-period.",
+            "items": {
+              "$ref": "#/components/schemas/Planet"
+            },
+            "example": [
+              "JUPITER",
+              "MOON"
+            ]
+          },
+          "startTime": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC timestamp, RFC 3339 (`google.protobuf.Timestamp`).",
+            "example": "2014-07-15T15:12:16Z"
+          },
+          "endTime": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC timestamp, RFC 3339 (`google.protobuf.Timestamp`).",
+            "example": "2030-07-15T11:52:21Z"
+          },
+          "durationYears": {
+            "type": "number",
+            "format": "double",
+            "description": "Length in dasha years, e.g. 16 for Jupiter's main period and 16 × 10 / 120 = 1.333333 for its Moon sub-period. PyJHora converts dasha years to dates using a year of about 365.24 days.",
+            "example": 1.333333
+          }
+        }
+      },
+      "DashaBalance": {
+        "type": "object",
+        "description": "How much of the first period was left at birth. The first period in `periods` starts before birth.",
+        "required": [
+          "years",
+          "months",
+          "days"
+        ],
+        "properties": {
+          "years": {
+            "type": "integer",
+            "format": "int32",
+            "example": 17
+          },
+          "months": {
+            "type": "integer",
+            "format": "int32",
+            "example": 7
+          },
+          "days": {
+            "type": "integer",
+            "format": "int32",
+            "example": 7
+          }
+        }
+      },
+      "DashaTimeline": {
+        "type": "object",
+        "description": "A calculated dasha timeline.",
+        "required": [
+          "input",
+          "ayanamsa",
+          "system",
+          "balanceAtBirth",
+          "periods",
+          "activePeriods",
+          "engine"
+        ],
+        "properties": {
+          "input": {
+            "$ref": "#/components/schemas/ResolvedInput"
+          },
+          "ayanamsa": {
+            "$ref": "#/components/schemas/AyanamsaValue"
+          },
+          "system": {
+            "$ref": "#/components/schemas/DashaSystem"
+          },
+          "balanceAtBirth": {
+            "$ref": "#/components/schemas/DashaBalance"
+          },
+          "periods": {
+            "type": "array",
+            "description": "Every period from birth, in order. The first one starts before birth; see `balanceAtBirth`.",
+            "items": {
+              "$ref": "#/components/schemas/DashaPeriod"
+            }
+          },
+          "activePeriods": {
+            "type": "array",
+            "description": "The periods active on `referenceDate`, broadest first (period, sub-period, ...). Empty without `referenceDate`.",
+            "items": {
+              "$ref": "#/components/schemas/DashaPeriod"
+            }
+          },
+          "engine": {
+            "$ref": "#/components/schemas/Engine"
+          }
+        }
+      },
+      "Capabilities": {
+        "type": "object",
+        "required": [
+          "engine",
+          "ayanamsas",
+          "defaultAyanamsa",
+          "divisionalChartFactors",
+          "dashaSystems",
+          "planets",
+          "signs",
+          "nakshatras"
+        ],
+        "properties": {
+          "engine": {
+            "$ref": "#/components/schemas/Engine"
+          },
+          "ayanamsas": {
+            "type": "array",
+            "description": "Ayanamsas available on this deployment.",
+            "items": {
+              "$ref": "#/components/schemas/Ayanamsa"
+            }
+          },
+          "defaultAyanamsa": {
+            "$ref": "#/components/schemas/Ayanamsa"
+          },
+          "divisionalChartFactors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DivisionalChartFactor"
+            }
+          },
+          "dashaSystems": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DashaSystem"
+            }
+          },
+          "planets": {
+            "type": "array",
+            "description": "Planets in index order.",
+            "items": {
+              "$ref": "#/components/schemas/Planet"
+            }
+          },
+          "signs": {
+            "type": "array",
+            "description": "Signs in index order.",
+            "items": {
+              "$ref": "#/components/schemas/Sign"
+            }
+          },
+          "nakshatras": {
+            "type": "array",
+            "description": "Nakshatras in index order.",
+            "items": {
+              "$ref": "#/components/schemas/Nakshatra"
+            }
+          }
+        }
+      }
+    }
+  }
+}
