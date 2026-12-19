@@ -163,6 +163,34 @@ and the docs.
 - Dasha `startTime` and `endTime` are UTC timestamps.
 - Rahu and Ketu are true nodes (PyJHora's default); their `retrograde` flag is not set.
 
+## Future scope
+
+Planned additions, in priority order. Each follows the existing design: a spec-first
+`POST /v1/<collection>:calculate` custom method (or an option on an existing one), typed responses,
+Google's API design guide. PyJHora already provides the calculation for all of them, fully or in part.
+
+| # | Change | What it returns | PyJHora |
+|---|---|---|---|
+| 1 | `yogas:calculate`, `doshas:calculate` | Planetary combinations (yogas) and doshas (Manglik, Kala Sarpa, Pitru and others) present in a chart, with the planets and houses that form each | Yes (about 290 yogas, 8 doshas) |
+| 2 | `compatibility:calculate` | Ashtakoota marriage matching (36 points), north and south Indian variants; from two birth charts or just two birth stars | Yes |
+| 3 | `skyEvents:calculate` | Events in a date range: planets changing sign, retrograde stations, a planet crossing a given longitude | Partly: entry dates and stations; the crossing search is new |
+| 4 | `strengths:calculate` | Ashtakavarga, shadbala, bhava bala, vimshopaka bala | Yes |
+| 5 | More `system` values on `dashas:calculate` | `YOGINI`, `ASHTOTTARI`, `NARAYANA` | Yes |
+| 6 | `panchangas:calculate` | Panchanga for any moment and place, no birth needed: tithi, nakshatra, yoga, karana, weekday, sunrise and sunset, Rahu kalam, Abhijit | Yes |
+| 7 | `extras` option on `charts:calculate` | Optional sections: aspects, Jaimini (karakas, argala, arudhas), special ascendants, upagrahas, Sripati houses, Sudarshana chakra | Yes (Sudarshana partly) |
+
+Smaller improvements:
+- Annual charts: the start of the year in local time as well as UTC; sahams (sensitive points); name
+  the Mudda dasha convention, since programs differ on how it lines up with the year's start.
+- State the supported date range (the ephemeris files cover 1800–2399) and reject dates outside it.
+
+Later, if there is demand: monthly and 60-hour Tajaka charts (`annualCharts` becomes `tajakaCharts`
+with a period), birth-time rectification, KP (cusps, sub-lords, significators), muhurta rules for
+activities, festival and fasting-day calendars, eclipses.
+
+Out of scope by design: interpretation, readings, forecasts and remedies (that is the caller's job),
+and chart images (callers draw them from the JSON).
+
 ## Swiss Ephemeris data
 
 PyJHora's package ships only the fixed-star catalogue. `scripts/fetch-ephemeris.sh` downloads the
