@@ -120,6 +120,7 @@ class Query:
     utc_offset: float | None = None  # hours
     place_name: str = ""
     ayanamsa: str = "LAHIRI"  # PyJHora's spelling, e.g. "KP-SENTHIL"
+    node_type: str = "TRUE_NODE"  # or "MEAN_NODE"
     divisional_charts: tuple[int, ...] = (1, 9)
     levels: int = 2
     on_date: dt.date | None = None
@@ -229,13 +230,14 @@ def _periods(ctx: _Context, rows, year_days: float) -> list[dict]:
 
 
 class _Context:
-    def __init__(self, date, time, latitude, longitude, offset, place_name, ayanamsa):
+    def __init__(self, date, time, latitude, longitude, offset, place_name, ayanamsa, node_type="TRUE_NODE"):
         self.date = date
         self.time = time
         self.offset = offset
         self.place = drik.Place(place_name or "place", latitude, longitude, offset)
         self.jd = utils.julian_day_number((date.year, date.month, date.day), (time.hour, time.minute, time.second))
         self.ayanamsa = ayanamsa
+        self.node_type = node_type
         # Completed by the HTTP layer with the echoed request fields.
         self.resolved = {"utcOffset": duration(offset * 3600), "julianDay": self.jd}
 
@@ -247,7 +249,9 @@ class _Context:
 
 def _context(req: Query) -> _Context:
     offset = resolve_utc_offset(req.date, req.time, req.timezone, req.utc_offset)
-    return _Context(req.date, req.time, req.latitude, req.longitude, offset, req.place_name, req.ayanamsa)
+    return _Context(
+        req.date, req.time, req.latitude, req.longitude, offset, req.place_name, req.ayanamsa, req.node_type
+    )
 
 
 def _set_ayanamsa(ctx: _Context) -> dict:
@@ -317,11 +321,29 @@ def _varga(factor: int, d) -> dict:
     return chart
 
 
+def _divisional(jd: float, place, factor: int):
+    """A divisional chart from PyJHora. D2 (hora) uses the traditional Parashara method, where every
+    placement is Cancer or Leo; PyJHora's default is the parivritti variation."""
+    if factor == 2:
+        return charts.divisional_chart(
+            jd, place, divisional_chart_factor=2, chart_method=const.D2_CHART_METHOD.TRADITIONA_PARASARA_WITH_Le_Cn_ONLY
+        )
+    return charts.divisional_chart(jd, place, divisional_chart_factor=factor)
+
+
+def _set_node_type(node_type: str) -> None:
+    """Rahu and Ketu as true or mean nodes. PyJHora keeps this in module globals: set it per calculation."""
+    use_true = node_type != "MEAN_NODE"
+    const.set_node_mode(use_true)
+    drik.set_planet_list(set_rahu_ketu_as_true_nodes=use_true)
+
+
 @contextlib.contextmanager
-def _calculating():
+def _calculating(node_type: str = "TRUE_NODE"):
     with _LOCK:
         try:
             _ensure_thread_ephemeris()
+            _set_node_type(node_type)
             yield
         except (InputError, EngineError):
             raise
@@ -334,18 +356,19 @@ def _calculating():
 
 def chart(req: Query) -> dict:
     ctx = _context(req)
-    with _calculating():
+    with _calculating(ctx.node_type):
         ayanamsa = _set_ayanamsa(ctx)
         ascendant, planets, d1 = _rasi(ctx)
         vargas = []
         for factor in req.divisional_charts:
-            d = d1 if factor == 1 else charts.divisional_chart(ctx.jd, ctx.place, divisional_chart_factor=factor)
+            d = d1 if factor == 1 else _divisional(ctx.jd, ctx.place, factor)
             vargas.append(_varga(factor, d))
         tithi_number = int(drik.tithi(ctx.jd, ctx.place)[0])
     moon = planets[1]
     return {
         "input": ctx.resolved,
         "ayanamsa": ayanamsa,
+        "nodeType": ctx.node_type,
         "ascendant": ascendant,
         "planets": planets,
         "divisionalCharts": vargas,
@@ -360,12 +383,13 @@ def chart(req: Query) -> dict:
 
 def transits(req: Query) -> dict:
     ctx = _context(req)
-    with _calculating():
+    with _calculating(ctx.node_type):
         ayanamsa = _set_ayanamsa(ctx)
         ascendant, planets, _ = _rasi(ctx)
     return {
         "input": ctx.resolved,
         "ayanamsa": ayanamsa,
+        "nodeType": ctx.node_type,
         "ascendant": ascendant,
         "planets": planets,
         "engine": engine_info(),
@@ -377,7 +401,7 @@ def vimshottari(req: Query) -> dict:
     depth = const.MAHA_DHASA_DEPTH(req.levels)
     dob = (req.date.year, req.date.month, req.date.day)
     tob = (req.time.hour, req.time.minute, req.time.second)
-    with _calculating():
+    with _calculating(ctx.node_type):
         ayanamsa = _set_ayanamsa(ctx)
         balance, rows = vimsottari.get_dhasa_antardhasa(dob, tob, ctx.place, dhasa_level_index=depth)
         running_rows = None
@@ -502,7 +526,7 @@ def annual_chart(req: Query) -> dict:
     index = age + 1  # PyJHora counts years of life from 1 (the birth year)
     dob = (req.date.year, req.date.month, req.date.day)
     tob = (req.time.hour, req.time.minute, req.time.second)
-    with _calculating():
+    with _calculating(ctx.node_type):
         _set_ayanamsa(ctx)
         natal_asc = charts.divisional_chart(ctx.jd, ctx.place, divisional_chart_factor=1)[0][1][0]
         jd_year = drik.next_solar_date(ctx.jd, ctx.place, years=index)
@@ -511,7 +535,7 @@ def annual_chart(req: Query) -> dict:
         ascendant, planets, d1 = _rasi(ctx, jd_year)
         vargas = []
         for factor in req.divisional_charts:
-            d = d1 if factor == 1 else charts.divisional_chart(jd_year, ctx.place, divisional_chart_factor=factor)
+            d = d1 if factor == 1 else _divisional(jd_year, ctx.place, factor)
             vargas.append(_varga(factor, d))
         muntha, daytime, officials, year_lord = _year_officials(ctx, jd_year, d1, natal_asc, age)
         rows = mudda.get_dhasa_antardhasa(
@@ -525,6 +549,7 @@ def annual_chart(req: Query) -> dict:
     return {
         "input": ctx.resolved,
         "ayanamsa": ayanamsa,
+        "nodeType": ctx.node_type,
         "year": req.year,
         "age": age,
         "startTime": utc(jd_year),

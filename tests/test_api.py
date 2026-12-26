@@ -78,6 +78,7 @@ def test_capabilities_list_options():
     assert "KP_SENTHIL" in caps["ayanamsas"]
     assert 9 in caps["divisionalChartFactors"]
     assert caps["dashaSystems"] == ["VIMSHOTTARI"]
+    assert caps["nodeTypes"] == ["TRUE_NODE", "MEAN_NODE"] and caps["defaultNodeType"] == "TRUE_NODE"
     assert caps["planets"][0] == "SUN" and caps["signs"][11] == "PISCES"
     assert len(caps["nakshatras"]) == 27
 
@@ -226,6 +227,48 @@ def test_combustion_orbs():
     assert engine._combust(_d1(100, **{"5": 109}), {5}) == set()
     # Across 0 degrees Aries.
     assert engine._combust(_d1(355, **{"5": 3}), set()) == {5}
+
+
+def test_node_type_true_by_default_and_mean_on_request():
+    true_chart = post(CHART, CHENNAI)
+    mean_chart = post(CHART, {**CHENNAI, "nodeType": "MEAN_NODE"})
+    assert true_chart["nodeType"] == "TRUE_NODE"
+    assert post(CHART, {**CHENNAI, "nodeType": "NODE_TYPE_UNSPECIFIED"})["nodeType"] == "TRUE_NODE"
+    assert mean_chart["nodeType"] == "MEAN_NODE"
+    rahu_true, rahu_mean = planet(true_chart, "RAHU"), planet(mean_chart, "RAHU")
+    # Mean node for 7 Dec 1996 (Lahiri), checked against the Swiss Ephemeris and freeastrologyapi.com.
+    assert rahu_mean["siderealLongitude"] == pytest.approx(160.554, abs=0.01)
+    assert 0.5 < abs(rahu_true["siderealLongitude"] - rahu_mean["siderealLongitude"]) < 2.5
+    ketu = planet(mean_chart, "KETU")["siderealLongitude"]
+    assert (ketu - rahu_mean["siderealLongitude"]) % 360 == pytest.approx(180, abs=1e-6)
+    # The other planets don't change.
+    assert planet(true_chart, "MOON") == planet(mean_chart, "MOON")
+
+
+def test_mean_nodes_are_always_retrograde():
+    # 15 Aug 1990: the true node was moving forward; the mean node never does.
+    when = moment(1990, 8, 15, 15, 45, 27.7172, 85.324, time_zone="Asia/Kathmandu")
+    assert planet(post(CHART, when), "RAHU")["retrograde"] is False
+    mean = post(CHART, {**when, "nodeType": "MEAN_NODE"})
+    assert planet(mean, "RAHU")["retrograde"] is planet(mean, "KETU")["retrograde"] is True
+
+
+def test_node_type_does_not_leak_between_requests():
+    post(CHART, {**CHENNAI, "nodeType": "MEAN_NODE"})
+    assert planet(post(TRANSITS, CHENNAI), "RAHU") == planet(post(CHART, CHENNAI), "RAHU")
+    assert post(TRANSITS, {**CHENNAI, "nodeType": "MEAN_NODE"})["nodeType"] == "MEAN_NODE"
+
+
+def test_hora_is_traditional_parashara():
+    chart = post(CHART, {**CHENNAI, "divisionalChartFactors": [1, 2]})
+    d1 = {p["planet"]: p for p in chart["planets"]}
+    d2 = chart["divisionalCharts"][1]
+    assert d2["factor"] == 2
+    for p in d2["planets"]:
+        sign, deg = d1[p["planet"]]["signIndex"], d1[p["planet"]]["degreeInSign"]
+        odd = sign % 2 == 0  # Aries (index 0) is an odd sign
+        sun_half = (deg < 15) == odd
+        assert p["sign"] == ("LEO" if sun_half else "CANCER"), p
 
 
 def test_combustion_near_conjunction():

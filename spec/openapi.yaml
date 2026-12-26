@@ -2,7 +2,7 @@ openapi: 3.0.3
 
 info:
   title: PyJHora API
-  version: 0.4.1
+  version: 0.5.0
   description: |
     A JSON API that calculates **Vedic astrology** charts: where the Sun, Moon and planets were in the
     sky at a given moment and place, and the timeline of planetary periods that Vedic astrology uses
@@ -133,8 +133,8 @@ info:
     Two yes/no flags come with each planet:
     - `retrograde`: the planet *looks* as if it is moving backwards across the sky, as seen from Earth
       (an optical effect, like overtaking a slower car), from the planet's actual daily motion. Mars,
-      Mercury, Jupiter, Venus and Saturn are retrograde some of the time; Rahu and Ketu (true nodes)
-      nearly always are. The Sun and Moon never are.
+      Mercury, Jupiter, Venus and Saturn are retrograde some of the time; Rahu and Ketu nearly always
+      are (always, with `nodeType: MEAN_NODE`). The Sun and Moon never are.
     - `combust`: the planet is so close to the Sun that it would be lost in the Sun's glare.
       Traditionally this weakens it. "Close" means within the classical orb: Moon 12°, Mars 17°,
       Mercury 14° (12° when retrograde), Jupiter 11°, Venus 10° (8° when retrograde), Saturn 15°.
@@ -154,6 +154,17 @@ info:
     Each entry has the `factor`, the `ascendant` and the nine `planets`, each with its sign in *that*
     chart. In the example, D9 gives a Cancer ascendant, the Sun in Capricorn and the Moon in Sagittarius.
     (D9 lines up exactly with padas: each pada is one navamsa.)
+
+    D2 (*hora*, read for wealth) uses the traditional Parashara rule: the first half of an odd sign
+    is Leo and the second half Cancer, the other way round for even signs, so every D2 placement is
+    Cancer or Leo.
+
+    ### Rahu and Ketu: true or mean nodes
+    Rahu and Ketu are not bodies but the two points where the Moon's path crosses the Sun's. The
+    *true* node is where that point actually is; it wobbles back and forth. The *mean* node smooths
+    out the wobble and always moves backwards. They are up to about 2° apart, which can change a
+    nakshatra pada or a fine divisional chart. Many Indian almanacs and apps use the mean node.
+    `nodeType` chooses: `TRUE_NODE` (the default) or `MEAN_NODE`. The response echoes the choice.
 
     ### `panchanga`: the Moon's day
     - `tithi`: the lunar day. The Moon gains 12° on the Sun every lunar day, so a lunar month has 30
@@ -382,7 +393,8 @@ info:
     - Indexes: planets `0 = Sun ... 8 = Ketu`; signs `0 = Aries ... 11 = Pisces`;
       nakshatras `0 = Ashwini ... 26 = Revati`. `GET /v1/capabilities` returns the enum values in index order.
     - `house` is the whole-sign house counted from the ascendant.
-    - Rahu and Ketu are true nodes; they share one `retrograde` value, which is almost always `true`.
+    - Rahu and Ketu are true nodes unless you ask for `nodeType: MEAN_NODE`. Ketu is always opposite
+      Rahu. They share one `retrograde` value: always `true` for mean nodes, almost always for true nodes.
 
     ### Glossary
     | Term | Meaning |
@@ -847,6 +859,18 @@ components:
         - UTTARA_BHADRAPADA
         - REVATI
 
+    NodeType:
+      type: string
+      description: |
+        How Rahu and Ketu are calculated. `TRUE_NODE` (the default; `NODE_TYPE_UNSPECIFIED` means the
+        same) is the Moon's actual crossing point, which wobbles. `MEAN_NODE` smooths the wobble out and
+        is what many Indian almanacs use. They differ by up to about 2°.
+      enum:
+        - NODE_TYPE_UNSPECIFIED
+        - TRUE_NODE
+        - MEAN_NODE
+      example: TRUE_NODE
+
     DivisionalChartFactor:
       type: integer
       format: int32
@@ -870,6 +894,8 @@ components:
           example: Chennai
         ayanamsa:
           $ref: "#/components/schemas/Ayanamsa"
+        nodeType:
+          $ref: "#/components/schemas/NodeType"
         divisionalChartFactors:
           type: array
           description: Which divisional charts to include. Duplicates are ignored. Default `[1, 9]`.
@@ -893,6 +919,8 @@ components:
           description: Optional label, echoed back. Not used in calculations.
         ayanamsa:
           $ref: "#/components/schemas/Ayanamsa"
+        nodeType:
+          $ref: "#/components/schemas/NodeType"
 
     CalculateDashasRequest:
       type: object
@@ -936,6 +964,8 @@ components:
           description: Optional label, echoed back. Not used in calculations.
         ayanamsa:
           $ref: "#/components/schemas/Ayanamsa"
+        nodeType:
+          $ref: "#/components/schemas/NodeType"
         year:
           type: integer
           format: int32
@@ -1153,7 +1183,7 @@ components:
               example: 11
             retrograde:
               type: boolean
-              description: The planet appears to move backwards as seen from Earth (from its daily motion). Never set for the Sun or Moon; Rahu and Ketu (true nodes) almost always are.
+              description: The planet appears to move backwards as seen from Earth (from its daily motion). Never set for the Sun or Moon; Rahu and Ketu almost always are (always, as mean nodes).
               example: false
             combust:
               type: boolean
@@ -1264,12 +1294,14 @@ components:
     Chart:
       type: object
       description: A calculated chart.
-      required: [input, ayanamsa, ascendant, planets, divisionalCharts, panchanga, engine]
+      required: [input, ayanamsa, nodeType, ascendant, planets, divisionalCharts, panchanga, engine]
       properties:
         input:
           $ref: "#/components/schemas/ResolvedInput"
         ayanamsa:
           $ref: "#/components/schemas/AyanamsaValue"
+        nodeType:
+          $ref: "#/components/schemas/NodeType"
         ascendant:
           $ref: "#/components/schemas/Position"
         planets:
@@ -1292,12 +1324,14 @@ components:
     Transits:
       type: object
       description: Planet positions at a moment.
-      required: [input, ayanamsa, ascendant, planets, engine]
+      required: [input, ayanamsa, nodeType, ascendant, planets, engine]
       properties:
         input:
           $ref: "#/components/schemas/ResolvedInput"
         ayanamsa:
           $ref: "#/components/schemas/AyanamsaValue"
+        nodeType:
+          $ref: "#/components/schemas/NodeType"
         ascendant:
           $ref: "#/components/schemas/Position"
         planets:
@@ -1437,6 +1471,7 @@ components:
       required:
         - input
         - ayanamsa
+        - nodeType
         - year
         - age
         - startTime
@@ -1455,6 +1490,8 @@ components:
           $ref: "#/components/schemas/ResolvedInput"
         ayanamsa:
           $ref: "#/components/schemas/AyanamsaValue"
+        nodeType:
+          $ref: "#/components/schemas/NodeType"
         year:
           type: integer
           format: int32
@@ -1513,7 +1550,7 @@ components:
 
     Capabilities:
       type: object
-      required: [engine, ayanamsas, defaultAyanamsa, divisionalChartFactors, dashaSystems, planets, signs, nakshatras]
+      required: [engine, ayanamsas, defaultAyanamsa, divisionalChartFactors, dashaSystems, nodeTypes, defaultNodeType, planets, signs, nakshatras]
       properties:
         engine:
           $ref: "#/components/schemas/Engine"
@@ -1532,6 +1569,13 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/DashaSystem"
+        nodeTypes:
+          type: array
+          description: Node types for `nodeType`.
+          items:
+            $ref: "#/components/schemas/NodeType"
+        defaultNodeType:
+          $ref: "#/components/schemas/NodeType"
         planets:
           type: array
           description: Planets in index order.

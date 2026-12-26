@@ -18,6 +18,8 @@ from .engine import InputError, Query
 AYANAMSAS = {engine.ayanamsa_enum(m): m for m in engine.SUPPORTED_AYANAMSAS}
 DEFAULT_AYANAMSA = engine.ayanamsa_enum(engine.DEFAULT_AYANAMSA)
 DASHA_SYSTEMS = ["VIMSHOTTARI"]
+NODE_TYPES = ["TRUE_NODE", "MEAN_NODE"]
+DEFAULT_NODE_TYPE = "TRUE_NODE"
 DEFAULT_DIVISIONAL_CHARTS = (1, 9)
 MAX_UTC_OFFSET_SECONDS = 14 * 3600
 
@@ -49,6 +51,11 @@ def _ayanamsa(body: dict) -> str:
     return AYANAMSAS[value]
 
 
+def _node_type(body: dict) -> str:
+    value = body.get("nodeType", "NODE_TYPE_UNSPECIFIED")
+    return DEFAULT_NODE_TYPE if value == "NODE_TYPE_UNSPECIFIED" else value
+
+
 def _query(body: dict, **extra) -> Query:
     when = body["dateTime"]
     time_zone = when.get("timeZone")
@@ -67,6 +74,7 @@ def _query(body: dict, **extra) -> Query:
         utc_offset=None if utc_offset is None else _utc_offset_hours(utc_offset),
         place_name=body.get("placeName", ""),
         ayanamsa=_ayanamsa(body),
+        node_type=_node_type(body),
         **extra,
     )
 
@@ -96,6 +104,8 @@ def get_capabilities() -> dict:
         "defaultAyanamsa": DEFAULT_AYANAMSA,
         "divisionalChartFactors": engine.DIVISIONAL_FACTORS,
         "dashaSystems": DASHA_SYSTEMS,
+        "nodeTypes": NODE_TYPES,
+        "defaultNodeType": DEFAULT_NODE_TYPE,
         "planets": names.PLANET_ENUMS,
         "signs": names.SIGN_ENUMS,
         "nakshatras": names.NAKSHATRA_ENUMS,

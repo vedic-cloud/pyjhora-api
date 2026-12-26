@@ -39,7 +39,7 @@ Use any OpenAPI 3.0 generator, and pin a release URL so your client doesn't chan
 ```sh
 npx @openapitools/openapi-generator-cli generate \
   -g python \
-  -i https://vedic-cloud.github.io/pyjhora-api/v/0.4.0/openapi.yaml \
+  -i https://vedic-cloud.github.io/pyjhora-api/v/0.5.0/openapi.yaml \
   -o pyjhora-client
 # or -g typescript-fetch, go, java, csharp, kotlin, rust, ...
 ```
@@ -132,6 +132,7 @@ Abridged response:
 {
   "input": { "utcOffset": "19800s", "julianDay": 2450424.94028, "...": "..." },
   "ayanamsa": { "ayanamsa": "LAHIRI", "degrees": 23.814256 },
+  "nodeType": "TRUE_NODE",
   "ascendant": { "sign": "CAPRICORN", "degreeInSign": 22.445759, "nakshatra": "SHRAVANA", "pada": 4, "...": "..." },
   "planets": [
     { "planet": "SUN", "sign": "SCORPIO", "degreeInSign": 21.565282, "nakshatra": "JYESHTHA", "pada": 2,
@@ -161,7 +162,10 @@ and the docs.
 - Indexes: planets `0 = Sun … 8 = Ketu`; signs `0 = Aries … 11 = Pisces`; nakshatras `0 = Ashwini … 26 = Revati`.
 - `house` is the whole-sign house counted from the ascendant.
 - Dasha `startTime` and `endTime` are UTC timestamps.
-- Rahu and Ketu are true nodes (PyJHora's default); they share one `retrograde` value, almost always `true`.
+- Rahu and Ketu are true nodes by default; send `"nodeType": "MEAN_NODE"` for mean nodes (what many Indian
+  almanacs use). Rahu and Ketu share one `retrograde` value: always `true` for mean nodes, almost always for true.
+- D2 (hora) uses the traditional Parashara rule (every placement is Cancer or Leo), not PyJHora's default
+  parivritti method.
 - `retrograde` comes from each planet's daily motion (`drik.planets_in_retrograde`), and `combust` uses the
   classical orbs, not PyJHora's `charts.planets_in_*` helpers (see the pitfall in `CLAUDE.md`).
 

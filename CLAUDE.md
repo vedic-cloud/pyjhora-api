@@ -76,7 +76,11 @@ Write descriptions for readers who know no astrology; the guide's tone is the mo
   results shift slightly (a dasha start moved ~40 minutes). Tests that assert exact values must
   `skipif(not engine.HAS_EPHEMERIS_FILES)`.
 - PyJHora takes a **local** Julian day plus `drik.Place(..., tz_hours)`, not UTC.
-- Rahu/Ketu are true nodes (PyJHora default). The first Vimshottari period starts **before** birth.
+- Rahu/Ketu: true nodes by default, mean with `nodeType: MEAN_NODE`. PyJHora keeps the node type in module
+  globals (`const.set_node_mode` + `drik.set_planet_list`), so `_calculating(node_type)` sets it on every
+  calculation, inside the lock. The first Vimshottari period starts **before** birth.
+- D2 uses the traditional Parashara hora (`engine._divisional`, PyJHora `chart_method` 2). PyJHora's default
+  (parivritti, method 1) disagrees with most software on most placements.
 - **Don't use PyJHora's `tajaka.lord_of_the_year`** (5.0.6): it counts the muntha from the annual
   ascendant instead of the birth ascendant, returns a list position instead of a planet when it falls
   back to strength, uses birth + n sidereal years instead of the real solar return, and can pick
