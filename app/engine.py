@@ -255,11 +255,35 @@ def _set_ayanamsa(ctx: _Context) -> dict:
     return {"ayanamsa": ayanamsa_enum(ctx.ayanamsa), "degrees": round(drik.get_ayanamsa_value(ctx.jd), 6)}
 
 
+# Combustion orbs in degrees from the Sun (Surya Siddhanta, as in Phaladeepika): Moon, Mars, Mercury,
+# Jupiter, Venus, Saturn. Mercury and Venus get the smaller orb when retrograde.
+_COMBUSTION_ORBS = {1: 12.0, 2: 17.0, 3: 14.0, 4: 11.0, 5: 10.0, 6: 15.0}
+_COMBUSTION_ORBS_RETROGRADE = {3: 12.0, 5: 8.0}
+
+
+def _combust(d1, retro: set[int]) -> set[int]:
+    """Planets within their combustion orb of the Sun.
+
+    Not PyJHora's `charts.planets_in_combustion` (5.0.6): it takes the retrograde list from the Sun-distance
+    shortcut, reads its orb table one planet out (Mercury gets Mars's orb), and misses the wrap at 0 Aries.
+    """
+    longitude = {body: sign * 30 + deg for body, (sign, deg) in d1[1:] if body in range(len(names.PLANETS))}
+    sun = longitude[0]
+    combust = set()
+    for body, orb in _COMBUSTION_ORBS.items():
+        if body in retro:
+            orb = _COMBUSTION_ORBS_RETROGRADE.get(body, orb)
+        if abs((longitude[body] - sun + 180) % 360 - 180) <= orb:
+            combust.add(body)
+    return combust
+
+
 def _rasi(ctx: _Context, jd: float | None = None) -> tuple[dict, list[dict], list]:
     """Ascendant and planets in the rasi (D1) chart at `jd` (default: the request's moment). Caller holds the lock."""
-    d1 = charts.divisional_chart(ctx.jd if jd is None else jd, ctx.place, divisional_chart_factor=1)
-    retro = set(charts.planets_in_retrograde(d1))
-    combust = set(charts.planets_in_combustion(d1))
+    jd = ctx.jd if jd is None else jd
+    d1 = charts.divisional_chart(jd, ctx.place, divisional_chart_factor=1)
+    retro = set(drik.planets_in_retrograde(jd, ctx.place))
+    combust = _combust(d1, retro)
     asc_sign, asc_deg = d1[0][1]
     ascendant = _position(asc_sign * 30 + asc_deg)
     planets = []

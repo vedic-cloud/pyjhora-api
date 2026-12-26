@@ -2,7 +2,7 @@ openapi: 3.0.3
 
 info:
   title: PyJHora API
-  version: 0.4.0
+  version: 0.4.1
   description: |
     A JSON API that calculates **Vedic astrology** charts: where the Sun, Moon and planets were in the
     sky at a given moment and place, and the timeline of planetary periods that Vedic astrology uses
@@ -132,10 +132,13 @@ info:
 
     Two yes/no flags come with each planet:
     - `retrograde`: the planet *looks* as if it is moving backwards across the sky, as seen from Earth
-      (an optical effect, like overtaking a slower car). Only Mars, Mercury, Jupiter, Venus and Saturn
-      can be retrograde.
+      (an optical effect, like overtaking a slower car), from the planet's actual daily motion. Mars,
+      Mercury, Jupiter, Venus and Saturn are retrograde some of the time; Rahu and Ketu (true nodes)
+      nearly always are. The Sun and Moon never are.
     - `combust`: the planet is so close to the Sun that it would be lost in the Sun's glare.
-      Traditionally this weakens it. Never set for the Sun itself, Rahu or Ketu.
+      Traditionally this weakens it. "Close" means within the classical orb: Moon 12°, Mars 17°,
+      Mercury 14° (12° when retrograde), Jupiter 11°, Venus 10° (8° when retrograde), Saturn 15°.
+      Never set for the Sun itself, Rahu or Ketu.
 
     ### `divisionalCharts`: zoomed-in charts
     A divisional chart (*varga*) cuts every sign into N equal parts and maps each part to a sign,
@@ -379,7 +382,7 @@ info:
     - Indexes: planets `0 = Sun ... 8 = Ketu`; signs `0 = Aries ... 11 = Pisces`;
       nakshatras `0 = Ashwini ... 26 = Revati`. `GET /v1/capabilities` returns the enum values in index order.
     - `house` is the whole-sign house counted from the ascendant.
-    - Rahu and Ketu are true nodes; their `retrograde` flag is not set.
+    - Rahu and Ketu are true nodes; they share one `retrograde` value, which is almost always `true`.
 
     ### Glossary
     | Term | Meaning |
@@ -1150,11 +1153,11 @@ components:
               example: 11
             retrograde:
               type: boolean
-              description: The planet appears to move backwards as seen from Earth. Only Mars, Mercury, Jupiter, Venus and Saturn can be retrograde.
+              description: The planet appears to move backwards as seen from Earth (from its daily motion). Never set for the Sun or Moon; Rahu and Ketu (true nodes) almost always are.
               example: false
             combust:
               type: boolean
-              description: The planet is so close to the Sun it would be hidden in its glare. Never set for the Sun, Rahu or Ketu.
+              description: The planet is within its classical orb of the Sun (Moon 12°, Mars 17°, Mercury 14° or 12° when retrograde, Jupiter 11°, Venus 10° or 8° when retrograde, Saturn 15°), so it would be hidden in the Sun's glare. Never set for the Sun, Rahu or Ketu.
               example: false
 
     DivisionalPlacement:

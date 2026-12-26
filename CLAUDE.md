@@ -81,6 +81,10 @@ Write descriptions for readers who know no astrology; the guide's tone is the mo
   ascendant instead of the birth ascendant, returns a list position instead of a planet when it falls
   back to strength, uses birth + n sidereal years instead of the real solar return, and can pick
   Rahu/Ketu as sign lords. `engine._year_officials` implements the rule; its docstring says how.
+- **Don't use PyJHora's `charts.planets_in_retrograde` or `charts.planets_in_combustion`** (5.0.6). The
+  first guesses from the distance to the Sun and misses real retrograde periods (Venus in March 1985);
+  use `drik.planets_in_retrograde(jd, place)`, which reads the planet's speed. The second reuses that
+  guess, reads its orb table one planet out and misses the wrap at 0° Aries; `engine._combust` replaces it.
 - PyJHora's Tajaka `years` argument counts from 1 (= the birth year); the API's `year` is a calendar
   year, so `index = year - birthYear + 1`.
 - **Client generators map schemas named `DateTime`/`Date`/`Timestamp` to built-in types** and break the

@@ -178,6 +178,56 @@ def test_transits_show_saturn_retrograde_in_august_2024():
     assert planet(sky, "SATURN")["sign"] == "AQUARIUS"
 
 
+@pytest.mark.parametrize(
+    ("when", "body", "retrograde"),
+    [
+        # Retrograde stations from published ephemerides; each moment is well inside the period.
+        (moment(1985, 3, 21, 6, 15, 51.5072, -0.1276, time_zone="Europe/London"), "VENUS", True),  # 9 Mar-21 Apr 1985
+        (
+            moment(2001, 7, 4, 23, 50, 40.7128, -74.006, time_zone="America/New_York"),
+            "MARS",
+            True,
+        ),  # 11 May-19 Jul 2001
+        (
+            moment(1972, 10, 15, 4, 5, -33.8688, 151.2093, time_zone="Australia/Sydney"),
+            "SATURN",
+            True,
+        ),  # Sep 1972-Jan 1973
+        (moment(2010, 1, 15, 12, 0, **DELHI_2024), "MARS", True),  # 20 Dec 2009-10 Mar 2010
+        (moment(2024, 8, 1, 12, 0, **DELHI_2024), "JUPITER", False),  # direct until 9 Oct 2024
+        (moment(2024, 12, 1, 12, 0, **DELHI_2024), "SATURN", False),  # direct again from 15 Nov 2024
+    ],
+)
+def test_retrograde_follows_the_planets_motion(when, body, retrograde):
+    assert planet(post(CHART, when), body)["retrograde"] is retrograde
+
+
+def test_nodes_move_together():
+    for when in (CHENNAI, moment(2010, 1, 15, 12, 0, **DELHI_2024)):
+        chart = post(CHART, when)
+        assert planet(chart, "RAHU")["retrograde"] == planet(chart, "KETU")["retrograde"]
+    assert planet(post(CHART, CHENNAI), "RAHU")["retrograde"] is True
+
+
+def _d1(sun, **others):
+    """A rasi chart as PyJHora lists it, from absolute longitudes."""
+    rows = [["L", (0, 0.0)], [0, (int(sun // 30), sun % 30)]]
+    for body in range(1, 9):
+        lon = others.get(str(body), (sun + 90) % 360)
+        rows.append([body, (int(lon // 30), lon % 30)])
+    return rows
+
+
+def test_combustion_orbs():
+    # Mercury: 14 degrees (12 when retrograde); Mars 17; Venus 10 (8 when retrograde).
+    assert engine._combust(_d1(100, **{"3": 113.5}), set()) == {3}
+    assert engine._combust(_d1(100, **{"3": 113.5}), {3}) == set()
+    assert engine._combust(_d1(100, **{"2": 116.5}), set()) == {2}
+    assert engine._combust(_d1(100, **{"5": 109}), {5}) == set()
+    # Across 0 degrees Aries.
+    assert engine._combust(_d1(355, **{"5": 3}), set()) == {5}
+
+
 def test_combustion_near_conjunction():
     # Mercury was within a degree of the Sun around 30 Sep 2024.
     assert planet(post(TRANSITS, moment(2024, 9, 30, 12, 0, **DELHI_2024)), "MERCURY")["combust"] is True

@@ -161,7 +161,9 @@ and the docs.
 - Indexes: planets `0 = Sun … 8 = Ketu`; signs `0 = Aries … 11 = Pisces`; nakshatras `0 = Ashwini … 26 = Revati`.
 - `house` is the whole-sign house counted from the ascendant.
 - Dasha `startTime` and `endTime` are UTC timestamps.
-- Rahu and Ketu are true nodes (PyJHora's default); their `retrograde` flag is not set.
+- Rahu and Ketu are true nodes (PyJHora's default); they share one `retrograde` value, almost always `true`.
+- `retrograde` comes from each planet's daily motion (`drik.planets_in_retrograde`), and `combust` uses the
+  classical orbs, not PyJHora's `charts.planets_in_*` helpers (see the pitfall in `CLAUDE.md`).
 
 ## Future scope
 
