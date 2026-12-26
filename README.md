@@ -68,6 +68,17 @@ machine-readable `ErrorInfo.reason`). See **API conventions** in the docs.
 
 ### Docker
 
+Each release tag publishes an image to `ghcr.io/vedic-cloud/pyjhora-api:<version>` (amd64 and arm64).
+`latest` points to the highest release.
+
+```sh
+docker run --rm -p 8000:8000 ghcr.io/vedic-cloud/pyjhora-api:0.5.0
+```
+
+The image is AGPL-3.0. Its source is this repo at the matching tag (`v0.5.0` for `0.5.0`).
+
+To build it yourself:
+
 ```sh
 docker build -t pyjhora-api .
 docker run --rm -p 8000:8000 pyjhora-api
@@ -102,6 +113,8 @@ Bump `info.version` in `spec/openapi.yaml` (semver; breaking changes bump the ma
 `main`, then tag that commit `v<version>` and push the tag. The *Publish API spec* workflow checks that the
 tag matches the spec, publishes the docs and versioned spec to GitHub Pages, and creates a GitHub release
 with `openapi.yaml` and `openapi.json` attached. Every push to `main` refreshes `/main/`.
+The *Publish Docker image* workflow builds the image at the tag and pushes it to GitHub Container
+Registry. To rebuild an existing tag, run `gh workflow run publish-image.yml -f tag=v<version>`.
 
 ## Endpoints
 

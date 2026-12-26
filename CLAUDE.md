@@ -107,6 +107,9 @@ Write descriptions for readers who know no astrology; the guide's tone is the mo
 - Release = bump `info.version` in the spec, merge, tag `v<version>` on main. The workflow fails if
   the tag and spec version differ, and attaches the spec to a GitHub Release. Tagging is public:
   only do it when the user asks.
+- `.github/workflows/publish-image.yml` builds the Dockerfile at each `v*` tag (amd64 + arm64) and
+  pushes `ghcr.io/vedic-cloud/pyjhora-api:<version>`, plus `latest` for the highest release.
+  Rebuild an existing tag with `gh workflow run publish-image.yml -f tag=v<version>`.
 
 ## Repo conventions
 
